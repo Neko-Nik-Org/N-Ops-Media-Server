@@ -1,0 +1,19 @@
+
+import { parseEnv } from './env.js'
+
+const env = parseEnv()
+
+export const config = {
+  mediasoup: {
+    logLevel: env.MEDIASOUP_LOG_LEVEL,
+    numWorkers: env.NUM_WORKERS,
+  },
+  rtc: {
+    listenIp: env.RTC_LISTEN_IP,
+    announcedAddress: env.RTC_ANNOUNCED_ADDRESS,
+    minPort: env.RTC_MIN_PORT,
+    maxPort: env.RTC_MAX_PORT,
+  },
+} as const
+
+export type Config = typeof config
