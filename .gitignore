@@ -1,0 +1,28 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local AI assistant files (not part of the project)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Secrets and local config - never commit
+*.key
+*.pem
+*.crt
+.env
+.env.*
+!.env.example
