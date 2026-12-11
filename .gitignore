@@ -8,7 +8,7 @@ coverage/
 *.log
 npm-debug.log*
 
-# Local AI assistant files (not part of the project)
+
 CLAUDE.md
 CLAUDE.local.md
 .claude/
