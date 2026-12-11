@@ -1,0 +1,35 @@
+{
+  "name": "n-ops-media-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Real-time audio calls (WebRTC SFU) for N-Ops, an open-source infrastructure control plane.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neko-Nik-Org/N-Ops-Media-Server.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Neko-Nik-Org/N-Ops-Media-Server/issues"
+  },
+  "homepage": "https://github.com/Neko-Nik-Org/N-Ops-Media-Server#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "oxlint": "^1.97.0",
+    "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
