@@ -47,9 +47,19 @@ export async function startSignalingServer(router: types.Router): Promise<void> 
         return
       }
 
+      const requestId =
+        typeof message === 'object' &&
+        message !== null &&
+        'id' in message &&
+        typeof message.id === 'number' &&
+        Number.isInteger(message.id) &&
+        message.id > 0
+          ? message.id
+          : null
+
       const result = clientRequestSchema.safeParse(message)
       if (!result.success) {
-        send(socket, { id: null, ok: false, error: 'Invalid request' })
+        send(socket, { id: requestId, ok: false, error: 'Invalid request' })
         return
       }
 
@@ -118,6 +128,32 @@ async function handleRequest(socket: WebSocket, peer: Peer, router: types.Router
           dtlsParameters: transport.dtlsParameters,
         },
       })
+      break
+    }
+
+    case 'connectWebRtcTransport': {
+      const transport = peer.transports.get(req.data.transportId)
+      if (!transport) throw new Error('Transport not found')
+
+      await transport.connect({ dtlsParameters: req.data.dtlsParameters })
+
+      send(socket, { id: req.id, ok: true, data: {} })
+
+      break
+    }
+
+    case 'produce': {
+      const transport = peer.transports.get(req.data.transportId)
+      if (!transport) throw new Error('Transport not found')
+
+      const producer = await transport.produce({
+        kind: req.data.kind,
+        rtpParameters: req.data.rtpParameters as types.RtpParameters,
+      })
+      peer.producers.set(producer.id, producer)
+      producer.on('transportclose', () => peer.producers.delete(producer.id))
+      console.info(`producer created id:${producer.id} kind:${producer.kind}`)
+      send(socket, { id: req.id, ok: true, data: { id: producer.id } })
       break
     }
 

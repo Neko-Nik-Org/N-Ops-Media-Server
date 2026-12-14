@@ -1,4 +1,15 @@
 import { z } from 'zod'
+const dtlsParametersSchema = z.object({
+  role: z.enum(['auto', 'client', 'server']).optional(),
+  fingerprints: z
+    .array(
+      z.object({
+        algorithm: z.enum(['sha-1', 'sha-224', 'sha-256', 'sha-384', 'sha-512']),
+        value: z.string(),
+      }),
+    )
+    .min(1),
+})
 
 export const clientRequestSchema = z.discriminatedUnion('method', [
   z.object({
@@ -9,6 +20,20 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
     id: z.number().int().positive(),
     method: z.literal('createWebRtcTransport'),
     data: z.object({ direction: z.enum(['send', 'recv']) }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('connectWebRtcTransport'),
+    data: z.object({ transportId: z.string(), dtlsParameters: dtlsParametersSchema }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('produce'),
+    data: z.object({
+      transportId: z.string(),
+      kind: z.literal('audio'),
+      rtpParameters: z.looseObject({}),
+    }),
   }),
 ])
 
