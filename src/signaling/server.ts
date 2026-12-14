@@ -1,10 +1,14 @@
 import type { types } from 'mediasoup'
 import { WebSocket, WebSocketServer } from 'ws'
 import { config } from '../config/index.js'
-import { clientRequestSchema, type ServerNotification } from './schemas.js'
+import { clientRequestSchema, type ClientRequest, type ServerNotification } from './schemas.js'
 
 let wss: WebSocketServer | null = null
 
+type Peer = {
+  transports: Map<string, types.WebRtcTransport>
+  producers: Map<string, types.Producer>
+}
 type ServerMessage =
   { id: number | null; ok: true; data: unknown } | { id: number | null; ok: false; error: string } | ServerNotification
 
@@ -32,6 +36,8 @@ export async function startSignalingServer(router: types.Router): Promise<void> 
   wss = server
 
   server.on('connection', (socket) => {
+    const peer: Peer = { transports: new Map(), producers: new Map() }
+
     socket.on('message', (data) => {
       let message: unknown
       try {
@@ -47,19 +53,15 @@ export async function startSignalingServer(router: types.Router): Promise<void> 
         return
       }
 
-      const req = result.data
-      switch (req.method) {
-        case 'getRouterRtpCapabilities': {
-          send(socket, { id: req.id, ok: true, data: router.rtpCapabilities })
-          break
-        }
-        default: {
-          const unhandled: never = req.method
-          throw new Error(`Unhandled method: ${String(unhandled)}`)
-        }
-      }
+      const req: ClientRequest = result.data
+      handleRequest(socket, peer, router, req).catch((err) => {
+        console.error('Request failed:', err)
+        send(socket, { id: req.id, ok: false, error: 'Request failed' })
+      })
     })
-    socket.on('close', () => {})
+    socket.on('close', () => {
+      for (const transport of peer.transports.values()) transport.close()
+    })
     socket.on('error', (err) => {
       console.error('Signaling socket error:', err.message)
     })
@@ -78,4 +80,50 @@ export async function closeSignalingServer(): Promise<void> {
   }
   await new Promise<void>((resolve) => server.close(() => resolve()))
   console.info('Signaling server closed')
+}
+
+async function handleRequest(socket: WebSocket, peer: Peer, router: types.Router, req: ClientRequest) {
+  switch (req.method) {
+    case 'getRouterRtpCapabilities': {
+      send(socket, { id: req.id, ok: true, data: router.rtpCapabilities })
+      break
+    }
+    case 'createWebRtcTransport': {
+      const transport = await router.createWebRtcTransport({
+        listenInfos: [
+          {
+            protocol: 'udp',
+            ip: config.rtc.listenIp,
+            announcedAddress: config.rtc.announcedAddress,
+            portRange: { min: config.rtc.minPort, max: config.rtc.maxPort },
+          },
+          {
+            protocol: 'tcp',
+            ip: config.rtc.listenIp,
+            announcedAddress: config.rtc.announcedAddress,
+            portRange: { min: config.rtc.minPort, max: config.rtc.maxPort },
+          },
+        ],
+        preferUdp: true,
+      })
+
+      peer.transports.set(transport.id, transport)
+      send(socket, {
+        id: req.id,
+        ok: true,
+        data: {
+          id: transport.id,
+          iceParameters: transport.iceParameters,
+          iceCandidates: transport.iceCandidates,
+          dtlsParameters: transport.dtlsParameters,
+        },
+      })
+      break
+    }
+
+    default: {
+      const unhandled: never = req
+      throw new Error(`Unhandled method: ${JSON.stringify(unhandled)}`)
+    }
+  }
 }
