@@ -1,4 +1,3 @@
-
 import { availableParallelism } from 'node:os'
 import { z } from 'zod'
 
@@ -18,6 +17,8 @@ const EnvSchema = z
     // UDP/TCP port range for media. Must be open in the firewall.
     RTC_MIN_PORT: port.default(40000),
     RTC_MAX_PORT: port.default(40099),
+    WS_HOST: z.string().trim().default('127.0.0.1'),
+    WS_PORT: port.min(1).default(443),
   })
   .refine((env) => env.RTC_MIN_PORT <= env.RTC_MAX_PORT, {
     message: 'RTC_MIN_PORT must be <= RTC_MAX_PORT',

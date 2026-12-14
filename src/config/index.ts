@@ -1,4 +1,3 @@
-
 import { parseEnv } from './env.js'
 
 const env = parseEnv()
@@ -13,6 +12,10 @@ export const config = {
     announcedAddress: env.RTC_ANNOUNCED_ADDRESS,
     minPort: env.RTC_MIN_PORT,
     maxPort: env.RTC_MAX_PORT,
+  },
+  signaling: {
+    host: env.WS_HOST,
+    port: env.WS_PORT,
   },
 } as const
 
