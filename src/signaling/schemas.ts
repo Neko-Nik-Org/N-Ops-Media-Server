@@ -14,10 +14,6 @@ const dtlsParametersSchema = z.object({
 export const clientRequestSchema = z.discriminatedUnion('method', [
   z.object({
     id: z.number().int().positive(),
-    method: z.literal('getRouterRtpCapabilities'),
-  }),
-  z.object({
-    id: z.number().int().positive(),
     method: z.literal('createWebRtcTransport'),
     data: z.object({ direction: z.enum(['send', 'recv']) }),
   }),
@@ -48,6 +44,14 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
     id: z.number().int().positive(),
     method: z.literal('resumeConsumer'),
     data: z.object({ consumerId: z.string() }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('join'),
+    data: z.object({
+      roomId: z.string().min(1).max(100),
+      userId: z.string().min(1).max(100),
+    }),
   }),
 ])
 

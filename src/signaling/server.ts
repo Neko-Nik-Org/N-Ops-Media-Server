@@ -2,13 +2,17 @@ import type { types } from 'mediasoup'
 import { WebSocket, WebSocketServer } from 'ws'
 import { config } from '../config/index.js'
 import { clientRequestSchema, type ClientRequest, type ServerNotification } from './schemas.js'
+import type { Room } from '../media/room.js'
+import { Peer } from '../media/peer.js'
+
+import { getOrCreateRoom, removeRoom } from '../media/rooms.js'
 
 let wss: WebSocketServer | null = null
 
-type Peer = {
-  transports: Map<string, types.WebRtcTransport>
-  producers: Map<string, types.Producer>
-  consumers: Map<string, types.Consumer>
+type Connection = {
+  socket: WebSocket
+  room: Room | null
+  peer: Peer | null
 }
 
 type ServerMessage =
@@ -20,7 +24,7 @@ const send = (socket: WebSocket, data: ServerMessage) => {
   }
 }
 
-export async function startSignalingServer(router: types.Router): Promise<void> {
+export async function startSignalingServer(): Promise<void> {
   if (wss) {
     throw new Error('Signaling server is already running')
   }
@@ -38,7 +42,7 @@ export async function startSignalingServer(router: types.Router): Promise<void> 
   wss = server
 
   server.on('connection', (socket) => {
-    const peer: Peer = { transports: new Map(), producers: new Map(), consumers: new Map() }
+    const conn: Connection = { socket, room: null, peer: null }
 
     socket.on('message', (data) => {
       let message: unknown
@@ -66,13 +70,17 @@ export async function startSignalingServer(router: types.Router): Promise<void> 
       }
 
       const req: ClientRequest = result.data
-      handleRequest(socket, peer, router, req).catch((err) => {
+      handleRequest(conn, req).catch((err) => {
         console.error('Request failed:', err)
         send(socket, { id: req.id, ok: false, error: 'Request failed' })
       })
     })
     socket.on('close', () => {
-      for (const transport of peer.transports.values()) transport.close()
+      const { room, peer } = conn
+      if (!room || !peer) return
+      peer.close()
+      room.peers.delete(peer.id)
+      if (room.peers.size === 0) removeRoom(room.id)
     })
     socket.on('error', (err) => {
       console.error('Signaling socket error:', err.message)
@@ -94,14 +102,15 @@ export async function closeSignalingServer(): Promise<void> {
   console.info('Signaling server closed')
 }
 
-async function handleRequest(socket: WebSocket, peer: Peer, router: types.Router, req: ClientRequest) {
+async function handleRequest(conn: Connection, req: ClientRequest) {
+  if (req.method === 'join') return join(conn, req)
+
+  const { socket, room, peer } = conn
+  if (!room || !peer) throw new Error('Not joined')
+
   switch (req.method) {
-    case 'getRouterRtpCapabilities': {
-      send(socket, { id: req.id, ok: true, data: router.rtpCapabilities })
-      break
-    }
     case 'createWebRtcTransport': {
-      const transport = await router.createWebRtcTransport({
+      const transport = await room.router.createWebRtcTransport({
         listenInfos: [
           {
             protocol: 'udp',
@@ -165,7 +174,7 @@ async function handleRequest(socket: WebSocket, peer: Peer, router: types.Router
 
       const rtpCapabilities = req.data.rtpCapabilities as types.RtpCapabilities
 
-      if (!router.canConsume({ producerId: req.data.producerId, rtpCapabilities })) {
+      if (!room.router.canConsume({ producerId: req.data.producerId, rtpCapabilities })) {
         throw new Error('Can not consume')
       }
 
@@ -196,4 +205,37 @@ async function handleRequest(socket: WebSocket, peer: Peer, router: types.Router
       throw new Error(`Unhandled method: ${JSON.stringify(unhandled)}`)
     }
   }
+}
+
+async function join(conn: Connection, req: Extract<ClientRequest, { method: 'join' }>) {
+  if (conn.peer) throw new Error('Already joined')
+
+  const room = await getOrCreateRoom(req.data.roomId)
+
+  if (conn.socket.readyState !== WebSocket.OPEN) {
+    if (room.peers.size === 0) removeRoom(room.id)
+    return
+  }
+
+  if (conn.peer) throw new Error('Already joined')
+  if (room.peers.has(req.data.userId)) throw new Error('User already in room')
+
+  const peer = new Peer(req.data.userId)
+  room.peers.set(peer.id, peer)
+  conn.room = room
+  conn.peer = peer
+
+  send(conn.socket, {
+    id: req.id,
+    ok: true,
+    data: {
+      routerRtpCapabilities: room.router.rtpCapabilities,
+      peers: [...room.peers.values()]
+        .filter((other) => other !== peer)
+        .map((other) => ({
+          id: other.id,
+          producerIds: [...other.producers.keys()],
+        })),
+    },
+  })
 }
