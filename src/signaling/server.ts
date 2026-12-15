@@ -13,6 +13,7 @@ type Connection = {
   socket: WebSocket
   room: Room | null
   peer: Peer | null
+  queue: Promise<void>
 }
 
 type ServerMessage =
@@ -42,7 +43,7 @@ export async function startSignalingServer(): Promise<void> {
   wss = server
 
   server.on('connection', (socket) => {
-    const conn: Connection = { socket, room: null, peer: null }
+    const conn: Connection = { socket, room: null, peer: null, queue: Promise.resolve() }
 
     socket.on('message', (data) => {
       let message: unknown
@@ -70,10 +71,12 @@ export async function startSignalingServer(): Promise<void> {
       }
 
       const req: ClientRequest = result.data
-      handleRequest(conn, req).catch((err) => {
-        console.error('Request failed:', err)
-        send(socket, { id: req.id, ok: false, error: 'Request failed' })
-      })
+      conn.queue = conn.queue.then(() =>
+        handleRequest(conn, req).catch((err) => {
+          console.error('Request failed:', err)
+          send(socket, { id: req.id, ok: false, error: 'Request failed' })
+        }),
+      )
     })
     socket.on('close', () => {
       const { room, peer } = conn
@@ -112,6 +115,8 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 
   switch (req.method) {
     case 'createWebRtcTransport': {
+      const exists = [...peer.transports.values()].some((t) => t.appData.direction === req.data.direction)
+      if (exists) throw new Error(`Already have a ${req.data.direction} transport`)
       const transport = await room.router.createWebRtcTransport({
         listenInfos: [
           {
@@ -128,6 +133,7 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
           },
         ],
         preferUdp: true,
+        appData: { direction: req.data.direction },
       })
 
       peer.transports.set(transport.id, transport)
@@ -158,6 +164,8 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
     case 'produce': {
       const transport = peer.transports.get(req.data.transportId)
       if (!transport) throw new Error('Transport not found')
+      if (transport.appData.direction !== 'send') throw new Error('Not a send transport')
+      if (peer.producers.size > 0) throw new Error('Already producing')
 
       const producer = await transport.produce({
         kind: req.data.kind,
@@ -174,6 +182,11 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
     case 'consume': {
       const transport = peer.transports.get(req.data.transportId)
       if (!transport) throw new Error('Transport not found')
+
+      if (transport.appData.direction !== 'recv') throw new Error('Not a recv transport')
+      if (peer.producers.has(req.data.producerId)) throw new Error('Cannot consume own producer')
+      const already = [...peer.consumers.values()].some((c) => c.producerId === req.data.producerId)
+      if (already) throw new Error('Already consuming this producer')
 
       const rtpCapabilities = req.data.rtpCapabilities as types.RtpCapabilities
 
