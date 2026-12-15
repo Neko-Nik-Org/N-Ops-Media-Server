@@ -57,4 +57,8 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
 
 export type ClientRequest = z.infer<typeof clientRequestSchema>
 
-export type ServerNotification = { method: 'newProducer'; data: { producerId: string } }
+export type ServerNotification =
+  | { method: 'peerJoined'; data: { peerId: string } }
+  | { method: 'peerLeft'; data: { peerId: string } }
+  | { method: 'newProducer'; data: { peerId: string; producerId: string } }
+  | { method: 'consumerClosed'; data: { consumerId: string } }

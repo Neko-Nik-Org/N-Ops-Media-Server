@@ -8,7 +8,7 @@ import { Peer } from '../media/peer.js'
 import { getOrCreateRoom, removeRoom } from '../media/rooms.js'
 
 let wss: WebSocketServer | null = null
-
+const connections = new Map<Peer, Connection>()
 type Connection = {
   socket: WebSocket
   room: Room | null
@@ -78,8 +78,10 @@ export async function startSignalingServer(): Promise<void> {
     socket.on('close', () => {
       const { room, peer } = conn
       if (!room || !peer) return
+      connections.delete(peer)
       peer.close()
       room.peers.delete(peer.id)
+      notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
       if (room.peers.size === 0) removeRoom(room.id)
     })
     socket.on('error', (err) => {
@@ -162,6 +164,7 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
         rtpParameters: req.data.rtpParameters as types.RtpParameters,
       })
       peer.producers.set(producer.id, producer)
+      notifyOthers(room, peer, { method: 'newProducer', data: { peerId: peer.id, producerId: producer.id } })
       producer.on('transportclose', () => peer.producers.delete(producer.id))
       console.info(`producer created id:${producer.id} kind:${producer.kind}`)
       send(socket, { id: req.id, ok: true, data: { id: producer.id } })
@@ -182,7 +185,10 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       peer.consumers.set(consumer.id, consumer)
 
       consumer.on('transportclose', () => peer.consumers.delete(consumer.id))
-      consumer.on('producerclose', () => peer.consumers.delete(consumer.id))
+      consumer.on('producerclose', () => {
+        peer.consumers.delete(consumer.id)
+        send(socket, { method: 'consumerClosed', data: { consumerId: consumer.id } })
+      })
       send(socket, {
         id: req.id,
         ok: true,
@@ -224,6 +230,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   room.peers.set(peer.id, peer)
   conn.room = room
   conn.peer = peer
+  connections.set(peer, conn)
 
   send(conn.socket, {
     id: req.id,
@@ -238,4 +245,14 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
         })),
     },
   })
+
+  notifyOthers(room, peer, { method: 'peerJoined', data: { peerId: peer.id } })
+}
+
+function notifyOthers(room: Room, except: Peer, notification: ServerNotification) {
+  for (const other of room.peers.values()) {
+    if (other === except) continue
+    const otherConn = connections.get(other)
+    if (otherConn) send(otherConn.socket, notification)
+  }
 }
