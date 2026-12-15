@@ -8,6 +8,17 @@
         font-family: system-ui, sans-serif;
         margin: 2rem;
       }
+      input {
+        margin-right: 0.5rem;
+      }
+      #peers li {
+        margin: 0.4rem 0;
+      }
+      audio {
+        height: 2rem;
+        vertical-align: middle;
+        margin-left: 0.5rem;
+      }
       pre {
         background: #f4f4f4;
         padding: 1rem;
@@ -18,13 +29,13 @@
   <body>
     <h1>N-Ops Media Server test client</h1>
     <p>
-      <button id="start" disabled>Start mic</button>
+      <input id="room-id" placeholder="room id" value="test-room" />
+      <input id="user-id" placeholder="your name" />
+      <button id="join" disabled>Join</button>
+      <button id="leave" disabled>Leave</button>
     </p>
-    <p>
-      <input id="producer-id" placeholder="producer id to listen to" size="40" />
-      <button id="listen" disabled>Listen</button>
-    </p>
-    <audio id="remote-audio" autoplay controls></audio>
+    <h2>In the room</h2>
+    <ul id="peers"></ul>
     <pre id="log"></pre>
     <script type="module" src="./main.ts"></script>
   </body>
