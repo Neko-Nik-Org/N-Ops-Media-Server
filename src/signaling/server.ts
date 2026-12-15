@@ -8,7 +8,9 @@ let wss: WebSocketServer | null = null
 type Peer = {
   transports: Map<string, types.WebRtcTransport>
   producers: Map<string, types.Producer>
+  consumers: Map<string, types.Consumer>
 }
+
 type ServerMessage =
   { id: number | null; ok: true; data: unknown } | { id: number | null; ok: false; error: string } | ServerNotification
 
@@ -36,7 +38,7 @@ export async function startSignalingServer(router: types.Router): Promise<void> 
   wss = server
 
   server.on('connection', (socket) => {
-    const peer: Peer = { transports: new Map(), producers: new Map() }
+    const peer: Peer = { transports: new Map(), producers: new Map(), consumers: new Map() }
 
     socket.on('message', (data) => {
       let message: unknown
@@ -154,6 +156,38 @@ async function handleRequest(socket: WebSocket, peer: Peer, router: types.Router
       producer.on('transportclose', () => peer.producers.delete(producer.id))
       console.info(`producer created id:${producer.id} kind:${producer.kind}`)
       send(socket, { id: req.id, ok: true, data: { id: producer.id } })
+      break
+    }
+
+    case 'consume': {
+      const transport = peer.transports.get(req.data.transportId)
+      if (!transport) throw new Error('Transport not found')
+
+      const rtpCapabilities = req.data.rtpCapabilities as types.RtpCapabilities
+
+      if (!router.canConsume({ producerId: req.data.producerId, rtpCapabilities })) {
+        throw new Error('Can not consume')
+      }
+
+      const consumer = await transport.consume({ producerId: req.data.producerId, rtpCapabilities, paused: true })
+      peer.consumers.set(consumer.id, consumer)
+
+      consumer.on('transportclose', () => peer.consumers.delete(consumer.id))
+      consumer.on('producerclose', () => peer.consumers.delete(consumer.id))
+      send(socket, {
+        id: req.id,
+        ok: true,
+        data: { id: consumer.id, producerId: consumer.producerId, kind: consumer.kind, rtpParameters: consumer.rtpParameters },
+      })
+
+      break
+    }
+
+    case 'resumeConsumer': {
+      const consumer = peer.consumers.get(req.data.consumerId)
+      if (!consumer) throw new Error('Consumer not found')
+      await consumer.resume()
+      send(socket, { id: req.id, ok: true, data: {} })
       break
     }
 

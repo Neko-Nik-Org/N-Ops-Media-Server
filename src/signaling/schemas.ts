@@ -35,6 +35,20 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
       rtpParameters: z.looseObject({}),
     }),
   }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('consume'),
+    data: z.object({
+      transportId: z.string(),
+      producerId: z.string(),
+      rtpCapabilities: z.looseObject({}),
+    }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('resumeConsumer'),
+    data: z.object({ consumerId: z.string() }),
+  }),
 ])
 
 export type ClientRequest = z.infer<typeof clientRequestSchema>

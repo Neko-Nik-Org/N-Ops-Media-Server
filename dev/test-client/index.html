@@ -17,7 +17,14 @@
   </head>
   <body>
     <h1>N-Ops Media Server test client</h1>
-    <button id="start" disabled>Start mic</button>
+    <p>
+      <button id="start" disabled>Start mic</button>
+    </p>
+    <p>
+      <input id="producer-id" placeholder="producer id to listen to" size="40" />
+      <button id="listen" disabled>Listen</button>
+    </p>
+    <audio id="remote-audio" autoplay controls></audio>
     <pre id="log"></pre>
     <script type="module" src="./main.ts"></script>
   </body>
