@@ -43,3 +43,7 @@ export function removeRoom(roomId: string) {
   rooms.get(roomId)?.close()
   rooms.delete(roomId)
 }
+
+export function listRooms(): Room[] {
+  return [...rooms.values()]
+}

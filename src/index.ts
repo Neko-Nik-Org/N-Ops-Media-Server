@@ -1,3 +1,4 @@
+import { startInternalServer } from './internal/server.js'
 import { setWorkers } from './media/rooms.js'
 import { closeWorkers, createWorkers } from './media/workers.js'
 import { closeSignalingServer, startSignalingServer } from './signaling/server.js'
@@ -12,6 +13,7 @@ if (workers.length == 0) {
 setWorkers(workers)
 
 await startSignalingServer()
+const internalServer = await startInternalServer()
 
 let shuttingDown = false
 const shutdown = async () => {
@@ -19,6 +21,7 @@ const shutdown = async () => {
   shuttingDown = true
   console.info('Shutting down server...')
   await closeSignalingServer()
+  await internalServer.close()
   closeWorkers(workers)
   process.exit(0)
 }

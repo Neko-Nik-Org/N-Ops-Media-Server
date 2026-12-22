@@ -17,6 +17,11 @@ export const config = {
     host: env.WS_HOST,
     port: env.WS_PORT,
   },
+  internal: {
+    host: env.INTERNAL_HOST,
+    port: env.INTERNAL_PORT,
+    secret: env.INTERNAL_API_SECRET,
+  },
 } as const
 
 export type Config = typeof config
