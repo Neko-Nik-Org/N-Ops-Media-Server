@@ -36,7 +36,7 @@ ws.addEventListener('open', () => {
 })
 
 ws.addEventListener('close', (event) => {
-  log(`socket closed (code ${event.code})`)
+  log(event.code === 4001 ? 'removed from the room by the server' : `socket closed (code ${event.code})`)
   joinButton.disabled = true
   leaveButton.disabled = true
   for (const waiting of pending.values()) waiting.reject(new Error('socket closed'))

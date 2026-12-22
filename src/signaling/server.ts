@@ -5,7 +5,7 @@ import { clientRequestSchema, type ClientRequest, type ServerNotification } from
 import type { Room } from '../media/room.js'
 import { Peer } from '../media/peer.js'
 
-import { getOrCreateRoom, removeRoom } from '../media/rooms.js'
+import { getRoom } from '../media/rooms.js'
 
 let wss: WebSocketServer | null = null
 const connections = new Map<Peer, Connection>()
@@ -85,7 +85,6 @@ export async function startSignalingServer(): Promise<void> {
       peer.close()
       room.peers.delete(peer.id)
       notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
-      if (room.peers.size === 0) removeRoom(room)
     })
     socket.on('error', (err) => {
       console.error('Signaling socket error:', err.message)
@@ -229,14 +228,8 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 async function join(conn: Connection, req: Extract<ClientRequest, { method: 'join' }>) {
   if (conn.peer) throw new Error('Already joined')
 
-  const room = await getOrCreateRoom(req.data.roomId)
-
-  if (conn.socket.readyState !== WebSocket.OPEN) {
-    if (room.peers.size === 0) removeRoom(room)
-    return
-  }
-
-  if (conn.peer) throw new Error('Already joined')
+  const room = getRoom(req.data.roomId)
+  if (!room) throw new Error('Room not found')
   if (room.peers.has(req.data.userId)) throw new Error('User already in room')
 
   const peer = new Peer(req.data.userId)
