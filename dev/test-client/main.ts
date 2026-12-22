@@ -40,7 +40,11 @@ function connect(): Promise<void> {
       resolve()
     })
     socket.addEventListener('close', (event) => {
-      const reasons: Record<number, string> = { 4001: 'removed from the room by the server', 4002: 'join timeout' }
+      const reasons: Record<number, string> = {
+        4001: 'removed from the room by the server',
+        4002: 'join timeout',
+        4003: 'rate limited',
+      }
       log(reasons[event.code] ?? `socket closed (code ${event.code})`)
       leaveButton.disabled = true
       for (const waiting of pending.values()) waiting.reject(new Error('socket closed'))

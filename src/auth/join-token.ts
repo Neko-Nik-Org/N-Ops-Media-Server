@@ -25,7 +25,9 @@ export async function verifyJoinToken(token: string) {
     audience: 'nops-sfu',
     maxTokenAge: '2m',
   })
-  const claims = claimsSchema.parse(payload)
+  const parsed = claimsSchema.safeParse(payload)
+  if (!parsed.success) throw new Error('Invalid token claims')
+  const claims = parsed.data
 
   const now = Date.now()
   for (const [jti, expiresAt] of usedTokens) if (expiresAt <= now) usedTokens.delete(jti)

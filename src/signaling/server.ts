@@ -1,6 +1,7 @@
 import type { types } from 'mediasoup'
 import { WebSocket, WebSocketServer } from 'ws'
 import { config } from '../config/index.js'
+import { ClientError, type ErrorCode } from './errors.js'
 import { clientRequestSchema, type ClientRequest, type ServerNotification } from './schemas.js'
 import type { Room } from '../media/room.js'
 import { verifyJoinToken } from '../auth/join-token.js'
@@ -32,7 +33,7 @@ function takeMessageToken(conn: Connection) {
 }
 
 type ServerMessage =
-  { id: number | null; ok: true; data: unknown } | { id: number | null; ok: false; error: string } | ServerNotification
+  { id: number | null; ok: true; data: unknown } | { id: number | null; ok: false; error: ErrorCode } | ServerNotification
 
 const send = (socket: WebSocket, data: ServerMessage) => {
   if (socket.readyState === WebSocket.OPEN) {
@@ -81,7 +82,7 @@ export async function startSignalingServer(): Promise<void> {
       try {
         message = JSON.parse(data.toString())
       } catch {
-        send(socket, { id: null, ok: false, error: 'Invalid JSON' })
+        send(socket, { id: null, ok: false, error: 'invalid_json' })
         return
       }
 
@@ -97,7 +98,7 @@ export async function startSignalingServer(): Promise<void> {
 
       const result = clientRequestSchema.safeParse(message)
       if (!result.success) {
-        send(socket, { id: requestId, ok: false, error: 'Invalid request' })
+        send(socket, { id: requestId, ok: false, error: 'invalid_request' })
         return
       }
 
@@ -105,9 +106,14 @@ export async function startSignalingServer(): Promise<void> {
       conn.pending++
       conn.queue = conn.queue.then(() =>
         handleRequest(conn, req)
-          .catch((err) => {
-            console.error('Request failed:', err)
-            send(socket, { id: req.id, ok: false, error: 'Request failed' })
+          .catch((err: unknown) => {
+            if (err instanceof ClientError) {
+              console.warn(`${req.method} refused: ${err.code}${err.message === err.code ? '' : ` (${err.message})`}`)
+              send(socket, { id: req.id, ok: false, error: err.code })
+              return
+            }
+            console.error(`${req.method} failed:`, err)
+            send(socket, { id: req.id, ok: false, error: 'internal_error' })
           })
           .finally(() => conn.pending--),
       )
@@ -145,12 +151,12 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
   if (req.method === 'join') return join(conn, req)
 
   const { socket, room, peer } = conn
-  if (!room || !peer) throw new Error('Not joined')
+  if (!room || !peer) throw new ClientError('not_joined')
 
   switch (req.method) {
     case 'createWebRtcTransport': {
       const exists = [...peer.transports.values()].some((t) => t.appData.direction === req.data.direction)
-      if (exists) throw new Error(`Already have a ${req.data.direction} transport`)
+      if (exists) throw new ClientError('not_allowed', `already have a ${req.data.direction} transport`)
       const transport = await room.router.createWebRtcTransport({
         listenInfos: [
           {
@@ -186,7 +192,7 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 
     case 'connectWebRtcTransport': {
       const transport = peer.transports.get(req.data.transportId)
-      if (!transport) throw new Error('Transport not found')
+      if (!transport) throw new ClientError('not_found', 'transport')
 
       await transport.connect({ dtlsParameters: req.data.dtlsParameters })
 
@@ -197,9 +203,9 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 
     case 'produce': {
       const transport = peer.transports.get(req.data.transportId)
-      if (!transport) throw new Error('Transport not found')
-      if (transport.appData.direction !== 'send') throw new Error('Not a send transport')
-      if (peer.producers.size > 0) throw new Error('Already producing')
+      if (!transport) throw new ClientError('not_found', 'transport')
+      if (transport.appData.direction !== 'send') throw new ClientError('not_allowed', 'not a send transport')
+      if (peer.producers.size > 0) throw new ClientError('not_allowed', 'already producing')
 
       const producer = await transport.produce({
         kind: req.data.kind,
@@ -215,17 +221,17 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 
     case 'consume': {
       const transport = peer.transports.get(req.data.transportId)
-      if (!transport) throw new Error('Transport not found')
+      if (!transport) throw new ClientError('not_found', 'transport')
 
-      if (transport.appData.direction !== 'recv') throw new Error('Not a recv transport')
-      if (peer.producers.has(req.data.producerId)) throw new Error('Cannot consume own producer')
+      if (transport.appData.direction !== 'recv') throw new ClientError('not_allowed', 'not a recv transport')
+      if (peer.producers.has(req.data.producerId)) throw new ClientError('not_allowed', 'cannot consume own producer')
       const already = [...peer.consumers.values()].some((c) => c.producerId === req.data.producerId)
-      if (already) throw new Error('Already consuming this producer')
+      if (already) throw new ClientError('not_allowed', 'already consuming this producer')
 
       const rtpCapabilities = req.data.rtpCapabilities as types.RtpCapabilities
 
       if (!room.router.canConsume({ producerId: req.data.producerId, rtpCapabilities })) {
-        throw new Error('Can not consume')
+        throw new ClientError('cannot_consume')
       }
 
       const consumer = await transport.consume({ producerId: req.data.producerId, rtpCapabilities, paused: true })
@@ -247,7 +253,7 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 
     case 'resumeConsumer': {
       const consumer = peer.consumers.get(req.data.consumerId)
-      if (!consumer) throw new Error('Consumer not found')
+      if (!consumer) throw new ClientError('not_found', 'consumer')
       await consumer.resume()
       send(socket, { id: req.id, ok: true, data: {} })
       break
@@ -261,14 +267,16 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 }
 
 async function join(conn: Connection, req: Extract<ClientRequest, { method: 'join' }>) {
-  if (conn.peer) throw new Error('Already joined')
-  const { sub: userId, room: roomId } = await verifyJoinToken(req.data.token)
+  if (conn.peer) throw new ClientError('already_joined')
+  const { sub: userId, room: roomId } = await verifyJoinToken(req.data.token).catch((err: unknown) => {
+    throw new ClientError('unauthorized', tokenErrorReason(err))
+  })
 
   if (conn.socket.readyState !== WebSocket.OPEN) return
   const room = getRoom(roomId)
-  if (!room) throw new Error('Room not found')
-  if (room.peers.has(userId)) throw new Error('User already in room')
-  if (room.peers.size >= config.limits.maxPeersPerRoom) throw new Error('Room is full')
+  if (!room) throw new ClientError('room_not_found')
+  if (room.peers.has(userId)) throw new ClientError('duplicate_user')
+  if (room.peers.size >= config.limits.maxPeersPerRoom) throw new ClientError('room_full')
 
   const peer = new Peer(userId)
   room.addPeer(peer)
@@ -302,4 +310,10 @@ function notifyOthers(room: Room, except: Peer, notification: ServerNotification
     const otherConn = connections.get(other)
     if (otherConn) send(otherConn.socket, notification)
   }
+}
+
+function tokenErrorReason(err: unknown) {
+  if (!(err instanceof Error)) return 'unknown'
+  if ('code' in err && typeof err.code === 'string') return err.code
+  return err.message.slice(0, 80)
 }
