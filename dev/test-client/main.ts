@@ -27,41 +27,47 @@ type JoinReply = {
   peers: { id: string; producerIds: string[] }[]
 }
 
-const ws = new WebSocket(wsUrl)
+let ws: WebSocket | null = null
 let nextId = 1
 const pending = new Map<number, { resolve: (data: unknown) => void; reject: (err: Error) => void }>()
 
-ws.addEventListener('open', () => {
-  log(`connected to ${wsUrl}`)
-  joinButton.disabled = false
-})
-
-ws.addEventListener('close', (event) => {
-  log(event.code === 4001 ? 'removed from the room by the server' : `socket closed (code ${event.code})`)
-  joinButton.disabled = true
-  leaveButton.disabled = true
-  for (const waiting of pending.values()) waiting.reject(new Error('socket closed'))
-  pending.clear()
-})
-
-ws.addEventListener('message', (event) => {
-  const msg = JSON.parse(event.data as string) as Response | Notification
-  if (!('id' in msg)) {
-    handleNotification(msg)
-    return
-  }
-  if (msg.id === null) {
-    log(`server error without id: ${msg.ok ? '' : msg.error}`)
-    return
-  }
-  const waiting = pending.get(msg.id)
-  if (!waiting) return
-  pending.delete(msg.id)
-  if (msg.ok) waiting.resolve(msg.data)
-  else waiting.reject(new Error(msg.error))
-})
+function connect(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(wsUrl)
+    ws = socket
+    socket.addEventListener('open', () => {
+      log(`connected to ${wsUrl}`)
+      resolve()
+    })
+    socket.addEventListener('close', (event) => {
+      const reasons: Record<number, string> = { 4001: 'removed from the room by the server', 4002: 'join timeout' }
+      log(reasons[event.code] ?? `socket closed (code ${event.code})`)
+      leaveButton.disabled = true
+      for (const waiting of pending.values()) waiting.reject(new Error('socket closed'))
+      pending.clear()
+      reject(new Error('cannot connect'))
+    })
+    socket.addEventListener('message', (event) => {
+      const msg = JSON.parse(event.data as string) as Response | Notification
+      if (!('id' in msg)) {
+        handleNotification(msg)
+        return
+      }
+      if (msg.id === null) {
+        log(`server error without id: ${msg.ok ? '' : msg.error}`)
+        return
+      }
+      const waiting = pending.get(msg.id)
+      if (!waiting) return
+      pending.delete(msg.id)
+      if (msg.ok) waiting.resolve(msg.data)
+      else waiting.reject(new Error(msg.error))
+    })
+  })
+}
 
 function request<T>(method: string, data?: unknown): Promise<T> {
+  if (!ws) return Promise.reject(new Error('not connected'))
   const id = nextId++
   ws.send(JSON.stringify({ id, method, data }))
   return new Promise<T>((resolve, reject) => {
@@ -196,7 +202,8 @@ joinButton.addEventListener('click', () => {
   if (!token) return log('a join token is required')
   joinButton.disabled = true
   tokenInput.disabled = true
-  join(token)
+  connect()
+    .then(() => join(token))
     .then(() => (leaveButton.disabled = false))
     .catch((err: unknown) => {
       showError(err)

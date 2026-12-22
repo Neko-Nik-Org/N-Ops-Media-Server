@@ -25,6 +25,10 @@ export const config = {
   auth: {
     publicKeyPath: env.JOIN_TOKEN_PUBLIC_KEY_PATH,
   },
+  limits: {
+    maxPeersPerRoom: env.MAX_PEERS_PER_ROOM,
+    joinTimeoutMs: env.JOIN_TIMEOUT_MS,
+  },
 } as const
 
 export type Config = typeof config

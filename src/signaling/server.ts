@@ -44,6 +44,9 @@ export async function startSignalingServer(): Promise<void> {
 
   server.on('connection', (socket) => {
     const conn: Connection = { socket, room: null, peer: null, queue: Promise.resolve() }
+    const joinTimer = setTimeout(() => {
+      if (!conn.peer) socket.close(4002, 'Join timeout')
+    }, config.limits.joinTimeoutMs)
 
     socket.on('message', (data) => {
       let message: unknown
@@ -79,6 +82,7 @@ export async function startSignalingServer(): Promise<void> {
       )
     })
     socket.on('close', () => {
+      clearTimeout(joinTimer)
       const { room, peer } = conn
       if (!room || !peer) return
       connections.delete(peer)
@@ -233,6 +237,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   const room = getRoom(roomId)
   if (!room) throw new Error('Room not found')
   if (room.peers.has(userId)) throw new Error('User already in room')
+  if (room.peers.size >= config.limits.maxPeersPerRoom) throw new Error('Room is full')
 
   const peer = new Peer(userId)
   room.peers.set(peer.id, peer)

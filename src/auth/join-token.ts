@@ -7,9 +7,11 @@ const claimsSchema = z.object({
   sub: z.string().min(1).max(100),
   room: z.string().min(1).max(100),
   jti: z.string().min(1).max(100),
+  iat: z.number(),
 })
 
 let publicKey: CryptoKey | undefined
+const usedTokens = new Map<string, number>()
 
 export async function loadJoinTokenKey() {
   publicKey = await importSPKI(await readFile(config.auth.publicKeyPath, 'utf8'), 'EdDSA')
@@ -23,5 +25,12 @@ export async function verifyJoinToken(token: string) {
     audience: 'nops-sfu',
     maxTokenAge: '2m',
   })
-  return claimsSchema.parse(payload)
+  const claims = claimsSchema.parse(payload)
+
+  const now = Date.now()
+  for (const [jti, expiresAt] of usedTokens) if (expiresAt <= now) usedTokens.delete(jti)
+
+  if (usedTokens.has(claims.jti)) throw new Error('Token already used')
+  usedTokens.set(claims.jti, (claims.iat + 120) * 1000)
+  return claims
 }
