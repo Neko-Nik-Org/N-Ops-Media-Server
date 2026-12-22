@@ -22,6 +22,9 @@ export const config = {
     port: env.INTERNAL_PORT,
     secret: env.INTERNAL_API_SECRET,
   },
+  auth: {
+    publicKeyPath: env.JOIN_TOKEN_PUBLIC_KEY_PATH,
+  },
 } as const
 
 export type Config = typeof config

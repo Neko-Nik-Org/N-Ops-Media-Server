@@ -22,6 +22,7 @@ const EnvSchema = z
     INTERNAL_HOST: z.string().trim().min(1).default('127.0.0.1'),
     INTERNAL_PORT: port.default(4480),
     INTERNAL_API_SECRET: z.string().min(32),
+    JOIN_TOKEN_PUBLIC_KEY_PATH: z.string().trim().min(1),
   })
   .refine((env) => env.RTC_MIN_PORT <= env.RTC_MAX_PORT, {
     message: 'RTC_MIN_PORT must be <= RTC_MAX_PORT',

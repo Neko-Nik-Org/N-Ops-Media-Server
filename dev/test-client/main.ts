@@ -4,12 +4,11 @@ const wsUrl = new URLSearchParams(location.search).get('ws') ?? 'ws://127.0.0.1:
 
 const joinButton = document.querySelector<HTMLButtonElement>('#join')!
 const leaveButton = document.querySelector<HTMLButtonElement>('#leave')!
-const roomIdInput = document.querySelector<HTMLInputElement>('#room-id')!
-const userIdInput = document.querySelector<HTMLInputElement>('#user-id')!
+const tokenInput = document.querySelector<HTMLInputElement>('#token')!
 const peerList = document.querySelector<HTMLUListElement>('#peers')!
 const logBox = document.querySelector<HTMLPreElement>('#log')!
 
-userIdInput.value = `user-${Math.random().toString(36).slice(2, 6)}`
+tokenInput.value = new URLSearchParams(location.search).get('token') ?? ''
 
 function log(text: string) {
   logBox.textContent += `${new Date().toLocaleTimeString()}  ${text}\n`
@@ -22,6 +21,8 @@ type Notification =
   | { method: 'newProducer'; data: { peerId: string; producerId: string } }
   | { method: 'consumerClosed'; data: { consumerId: string } }
 type JoinReply = {
+  peerId: string
+  roomId: string
   routerRtpCapabilities: types.RtpCapabilities
   peers: { id: string; producerIds: string[] }[]
 }
@@ -149,11 +150,11 @@ async function consume(peerId: string, producerId: string) {
   log(`hearing ${peerId}`)
 }
 
-async function join(roomId: string, userId: string) {
-  const reply = await request<JoinReply>('join', { roomId, userId })
-  myId = userId
-  log(`joined ${roomId} as ${userId}, ${reply.peers.length} already here`)
-  addPeer(userId)
+async function join(token: string) {
+  const reply = await request<JoinReply>('join', { token })
+  myId = reply.peerId
+  log(`joined ${reply.roomId} as ${reply.peerId}, ${reply.peers.length} already here`)
+  addPeer(reply.peerId)
   for (const peer of reply.peers) addPeer(peer.id)
 
   device = await Device.factory()
@@ -191,13 +192,11 @@ function showError(err: unknown) {
 }
 
 joinButton.addEventListener('click', () => {
-  const roomId = roomIdInput.value.trim()
-  const userId = userIdInput.value.trim()
-  if (!roomId || !userId) return log('room id and name are required')
+  const token = tokenInput.value.trim()
+  if (!token) return log('a join token is required')
   joinButton.disabled = true
-  roomIdInput.disabled = true
-  userIdInput.disabled = true
-  join(roomId, userId)
+  tokenInput.disabled = true
+  join(token)
     .then(() => (leaveButton.disabled = false))
     .catch((err: unknown) => {
       showError(err)

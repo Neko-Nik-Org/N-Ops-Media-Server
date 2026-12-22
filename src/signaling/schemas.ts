@@ -49,8 +49,7 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
     id: z.number().int().positive(),
     method: z.literal('join'),
     data: z.object({
-      roomId: z.string().min(1).max(100),
-      userId: z.string().min(1).max(100),
+      token: z.string().min(1).max(2048),
     }),
   }),
 ])

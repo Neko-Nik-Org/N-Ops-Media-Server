@@ -3,8 +3,8 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { config } from '../config/index.js'
 import { clientRequestSchema, type ClientRequest, type ServerNotification } from './schemas.js'
 import type { Room } from '../media/room.js'
+import { verifyJoinToken } from '../auth/join-token.js'
 import { Peer } from '../media/peer.js'
-
 import { getRoom } from '../media/rooms.js'
 
 let wss: WebSocketServer | null = null
@@ -227,12 +227,14 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 
 async function join(conn: Connection, req: Extract<ClientRequest, { method: 'join' }>) {
   if (conn.peer) throw new Error('Already joined')
+  const { sub: userId, room: roomId } = await verifyJoinToken(req.data.token)
 
-  const room = getRoom(req.data.roomId)
+  if (conn.socket.readyState !== WebSocket.OPEN) return
+  const room = getRoom(roomId)
   if (!room) throw new Error('Room not found')
-  if (room.peers.has(req.data.userId)) throw new Error('User already in room')
+  if (room.peers.has(userId)) throw new Error('User already in room')
 
-  const peer = new Peer(req.data.userId)
+  const peer = new Peer(userId)
   room.peers.set(peer.id, peer)
   conn.room = room
   conn.peer = peer
@@ -243,6 +245,8 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
     id: req.id,
     ok: true,
     data: {
+      peerId: peer.id,
+      roomId: room.id,
       routerRtpCapabilities: room.router.rtpCapabilities,
       peers: [...room.peers.values()]
         .filter((other) => other !== peer)
