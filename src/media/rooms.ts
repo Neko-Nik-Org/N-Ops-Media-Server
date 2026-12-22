@@ -52,3 +52,21 @@ export function listRooms(): Room[] {
 export function getRoom(roomId: string) {
   return rooms.get(roomId)
 }
+
+export function startIdleRoomSweeper(idleMs: number) {
+  const timer = setInterval(
+    () => {
+      const now = Date.now()
+      for (const room of rooms.values()) {
+        if (room.emptySince === null) continue
+        if (now - room.emptySince >= idleMs) {
+          console.info(`closing idle room ${room.id}`)
+          removeRoom(room)
+        }
+      }
+    },
+    Math.min(30_000, idleMs / 2),
+  )
+  timer.unref()
+  return () => clearInterval(timer)
+}

@@ -14,6 +14,21 @@ type Connection = {
   room: Room | null
   peer: Peer | null
   queue: Promise<void>
+  pending: number
+  tokens: number
+  lastRefill: number
+}
+
+const MAX_PENDING_REQUESTS = 100
+
+function takeMessageToken(conn: Connection) {
+  const now = Date.now()
+  const { messagesPerSecond, messageBurst } = config.limits
+  conn.tokens = Math.min(messageBurst, conn.tokens + ((now - conn.lastRefill) / 1000) * messagesPerSecond)
+  conn.lastRefill = now
+  if (conn.tokens < 1) return false
+  conn.tokens -= 1
+  return true
 }
 
 type ServerMessage =
@@ -43,12 +58,25 @@ export async function startSignalingServer(): Promise<void> {
   wss = server
 
   server.on('connection', (socket) => {
-    const conn: Connection = { socket, room: null, peer: null, queue: Promise.resolve() }
+    const conn: Connection = {
+      socket,
+      room: null,
+      peer: null,
+      queue: Promise.resolve(),
+      pending: 0,
+      tokens: config.limits.messageBurst,
+      lastRefill: Date.now(),
+    }
     const joinTimer = setTimeout(() => {
       if (!conn.peer) socket.close(4002, 'Join timeout')
     }, config.limits.joinTimeoutMs)
 
     socket.on('message', (data) => {
+      if (!takeMessageToken(conn) || conn.pending >= MAX_PENDING_REQUESTS) {
+        socket.close(4003, 'Rate limit')
+        return
+      }
+
       let message: unknown
       try {
         message = JSON.parse(data.toString())
@@ -74,11 +102,14 @@ export async function startSignalingServer(): Promise<void> {
       }
 
       const req: ClientRequest = result.data
+      conn.pending++
       conn.queue = conn.queue.then(() =>
-        handleRequest(conn, req).catch((err) => {
-          console.error('Request failed:', err)
-          send(socket, { id: req.id, ok: false, error: 'Request failed' })
-        }),
+        handleRequest(conn, req)
+          .catch((err) => {
+            console.error('Request failed:', err)
+            send(socket, { id: req.id, ok: false, error: 'Request failed' })
+          })
+          .finally(() => conn.pending--),
       )
     })
     socket.on('close', () => {
@@ -87,7 +118,7 @@ export async function startSignalingServer(): Promise<void> {
       if (!room || !peer) return
       connections.delete(peer)
       peer.close()
-      room.peers.delete(peer.id)
+      room.removePeer(peer)
       notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
     })
     socket.on('error', (err) => {
@@ -240,7 +271,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   if (room.peers.size >= config.limits.maxPeersPerRoom) throw new Error('Room is full')
 
   const peer = new Peer(userId)
-  room.peers.set(peer.id, peer)
+  room.addPeer(peer)
   conn.room = room
   conn.peer = peer
   connections.set(peer, conn)

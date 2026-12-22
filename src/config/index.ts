@@ -28,6 +28,9 @@ export const config = {
   limits: {
     maxPeersPerRoom: env.MAX_PEERS_PER_ROOM,
     joinTimeoutMs: env.JOIN_TIMEOUT_MS,
+    messagesPerSecond: env.MESSAGES_PER_SECOND,
+    messageBurst: env.MESSAGE_BURST,
+    roomIdleTimeoutMs: env.ROOM_IDLE_TIMEOUT_MS,
   },
 } as const
 
