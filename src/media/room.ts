@@ -9,6 +9,7 @@ export class Room {
   ) {}
 
   close() {
+    for (const peer of this.peers.values()) peer.close()
     this.router.close()
   }
 }

@@ -1,13 +1,19 @@
 import type { types } from 'mediasoup'
+import { EventEmitter } from 'node:events'
 
-export class Peer {
+export class Peer extends EventEmitter<{ close: [] }> {
   readonly transports = new Map<string, types.WebRtcTransport>()
   readonly producers = new Map<string, types.Producer>()
   readonly consumers = new Map<string, types.Consumer>()
-
-  constructor(readonly id: string) {}
+  closed = false
+  constructor(readonly id: string) {
+    super()
+  }
 
   close() {
+    if (this.closed) return
+    this.closed = true
     for (const transport of this.transports.values()) transport.close()
+    this.emit('close')
   }
 }

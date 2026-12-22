@@ -85,7 +85,7 @@ export async function startSignalingServer(): Promise<void> {
       peer.close()
       room.peers.delete(peer.id)
       notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
-      if (room.peers.size === 0) removeRoom(room.id)
+      if (room.peers.size === 0) removeRoom(room)
     })
     socket.on('error', (err) => {
       console.error('Signaling socket error:', err.message)
@@ -232,7 +232,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   const room = await getOrCreateRoom(req.data.roomId)
 
   if (conn.socket.readyState !== WebSocket.OPEN) {
-    if (room.peers.size === 0) removeRoom(room.id)
+    if (room.peers.size === 0) removeRoom(room)
     return
   }
 
@@ -244,6 +244,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   conn.room = room
   conn.peer = peer
   connections.set(peer, conn)
+  peer.once('close', () => conn.socket.close(4001, 'Removed'))
 
   send(conn.socket, {
     id: req.id,

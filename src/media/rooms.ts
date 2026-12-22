@@ -39,11 +39,16 @@ export async function getOrCreateRoom(roomId: string) {
   return pending
 }
 
-export function removeRoom(roomId: string) {
-  rooms.get(roomId)?.close()
-  rooms.delete(roomId)
+export function removeRoom(room: Room) {
+  if (rooms.get(room.id) !== room) return
+  rooms.delete(room.id)
+  room.close()
 }
 
 export function listRooms(): Room[] {
   return [...rooms.values()]
+}
+
+export function getRoom(roomId: string) {
+  return rooms.get(roomId)
 }

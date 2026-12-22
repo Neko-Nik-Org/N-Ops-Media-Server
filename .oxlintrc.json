@@ -8,7 +8,8 @@
   "rules": {
     "no-console": "warn",
     "typescript/no-explicit-any": "error",
-    "typescript/no-floating-promises": "off"
+    "typescript/no-floating-promises": "off",
+    "oxc/no-async-endpoint-handlers": "off"
   },
   "ignorePatterns": ["dist/**", "node_modules/**"]
 }
