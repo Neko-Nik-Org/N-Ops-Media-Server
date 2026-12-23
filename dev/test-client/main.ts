@@ -11,6 +11,7 @@ const iceTransportPolicy: RTCIceTransportPolicy = urlParams.get('relay') === '1'
 
 const joinButton = document.querySelector<HTMLButtonElement>('#join')!
 const leaveButton = document.querySelector<HTMLButtonElement>('#leave')!
+const restartIceButton = document.querySelector<HTMLButtonElement>('#restart-ice')!
 const tokenInput = document.querySelector<HTMLInputElement>('#token')!
 const peerList = document.querySelector<HTMLUListElement>('#peers')!
 const logBox = document.querySelector<HTMLPreElement>('#log')!
@@ -90,6 +91,8 @@ function request<T>(method: string, data?: unknown): Promise<T> {
 let myId = ''
 let device: Device | null = null
 let recvTransport: types.Transport | null = null
+const transports: types.Transport[] = []
+const restarting = new Set<string>()
 const waitingProducers: { peerId: string; producerId: string }[] = []
 const consumers = new Map<string, { consumer: types.Consumer; peerId: string; audio: HTMLAudioElement }>()
 const peerItems = new Map<string, HTMLLIElement>()
@@ -146,10 +149,31 @@ function onConnect(transport: types.Transport) {
       .then(() => callback())
       .catch(errback)
   })
+  transports.push(transport)
   transport.on('connectionstatechange', (state) => {
     log(`${transport.direction} transport: ${state}`)
     if (state === 'connected') logPath(transport).catch(showError)
+    if (state === 'failed') restartIce(transport).catch(showError)
+    if (state === 'disconnected') {
+      setTimeout(() => {
+        if (transport.connectionState === 'disconnected') restartIce(transport).catch(showError)
+      }, 3000)
+    }
   })
+}
+
+async function restartIce(transport: types.Transport) {
+  if (transport.closed || restarting.has(transport.id)) return
+  restarting.add(transport.id)
+  try {
+    log(`${transport.direction} ice restart`)
+    const { iceParameters } = await request<{ iceParameters: types.IceParameters }>('restartIce', {
+      transportId: transport.id,
+    })
+    await transport.restartIce({ iceParameters })
+  } finally {
+    restarting.delete(transport.id)
+  }
 }
 
 async function logPath(transport: types.Transport) {
@@ -241,7 +265,10 @@ joinButton.addEventListener('click', () => {
   tokenInput.disabled = true
   connect()
     .then(() => join(token))
-    .then(() => (leaveButton.disabled = false))
+    .then(() => {
+      leaveButton.disabled = false
+      restartIceButton.disabled = false
+    })
     .catch((err: unknown) => {
       showError(err)
       leaveButton.disabled = false
@@ -249,3 +276,7 @@ joinButton.addEventListener('click', () => {
 })
 
 leaveButton.addEventListener('click', () => location.reload())
+
+restartIceButton.addEventListener('click', () => {
+  for (const transport of transports) restartIce(transport).catch(showError)
+})

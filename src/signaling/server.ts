@@ -200,6 +200,16 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 
       break
     }
+    case 'restartIce': {
+      const transport = peer.transports.get(req.data.transportId)
+      if (!transport) throw new ClientError('not_found', 'transport')
+
+      const iceParameters = await transport.restartIce()
+
+      send(socket, { id: req.id, ok: true, data: { iceParameters } })
+
+      break
+    }
 
     case 'produce': {
       const transport = peer.transports.get(req.data.transportId)

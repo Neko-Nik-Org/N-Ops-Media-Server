@@ -52,6 +52,11 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
       token: z.string().min(1).max(2048),
     }),
   }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('restartIce'),
+    data: z.object({ transportId: z.string() }),
+  }),
 ])
 
 export type ClientRequest = z.infer<typeof clientRequestSchema>
