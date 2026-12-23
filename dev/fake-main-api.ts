@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { SignJWT, exportPKCS8, exportSPKI, generateKeyPair, importPKCS8 } from 'jose'
 
@@ -9,6 +9,18 @@ const keyDir = 'dev/keys'
 const privateKeyPath = `${keyDir}/join-token.private.pem`
 const publicKeyPath = `${keyDir}/join-token.public.pem`
 const clientUrl = process.env.TEST_CLIENT_URL || 'http://localhost:5173'
+const turnUrls = (process.env.TURN_URLS || '')
+  .split(',')
+  .map((url) => url.trim())
+  .filter(Boolean)
+const turnSecret = process.env.TURN_SHARED_SECRET
+
+function iceServersFor(userId: string, ttlSeconds = 600) {
+  if (turnUrls.length === 0 || !turnSecret) return undefined
+  const username = `${Math.floor(Date.now() / 1000) + ttlSeconds}:${userId}`
+  const credential = createHmac('sha1', turnSecret).update(username).digest('base64')
+  return [{ urls: turnUrls, username, credential }]
+}
 
 const usage = `usage: npm run fake-api -- <command>
   list                          list rooms and peers
@@ -16,7 +28,8 @@ const usage = `usage: npm run fake-api -- <command>
   close <roomId>                close a room, everyone is removed
   kick <roomId> <peerId>        remove one peer
   keygen                        create the dev Ed25519 key pair in ${keyDir}/
-  token <roomId> <userId> [ttl] sign a join token (ttl in seconds, default 60)`
+  token <roomId> <userId> [ttl] sign a join token (ttl in seconds, default 60), plus TURN credentials if configured
+  turn <userId>                 print TURN credentials (needs TURN_URLS and TURN_SHARED_SECRET)`
 
 const [command, roomId, peerId, ttl] = process.argv.slice(2)
 
@@ -49,7 +62,20 @@ if (command === 'token') {
     .setJti(randomUUID())
     .sign(privateKey)
   console.log(token)
-  console.log(`\n${clientUrl}/?token=${token}`)
+  const iceServers = iceServersFor(userId)
+  const ice = iceServers ? `&ice=${Buffer.from(JSON.stringify(iceServers)).toString('base64url')}` : ''
+  console.log(`\n${clientUrl}/?token=${token}${ice}`)
+  if (iceServers) console.log(`\nTURN only (forces relay):\n${clientUrl}/?token=${token}${ice}&relay=1`)
+  process.exit(0)
+}
+
+if (command === 'turn') {
+  const iceServers = roomId ? iceServersFor(roomId) : undefined
+  if (!iceServers) {
+    console.error(roomId ? 'TURN_URLS and TURN_SHARED_SECRET must be set in .env' : usage)
+    process.exit(1)
+  }
+  console.log(JSON.stringify(iceServers, null, 2))
   process.exit(0)
 }
 

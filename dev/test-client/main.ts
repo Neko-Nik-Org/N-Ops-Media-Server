@@ -1,6 +1,12 @@
 import { Device, type types } from 'mediasoup-client'
 
-const wsUrl = new URLSearchParams(location.search).get('ws') ?? 'ws://127.0.0.1:4443'
+const urlParams = new URLSearchParams(location.search)
+const wsUrl = urlParams.get('ws') ?? 'ws://127.0.0.1:4443'
+const iceParam = urlParams.get('ice')
+const iceServers: RTCIceServer[] = iceParam
+  ? (JSON.parse(atob(iceParam.replace(/-/g, '+').replace(/_/g, '/'))) as RTCIceServer[])
+  : []
+const iceTransportPolicy: RTCIceTransportPolicy = urlParams.get('relay') === '1' ? 'relay' : 'all'
 
 const joinButton = document.querySelector<HTMLButtonElement>('#join')!
 const leaveButton = document.querySelector<HTMLButtonElement>('#leave')!
@@ -8,7 +14,8 @@ const tokenInput = document.querySelector<HTMLInputElement>('#token')!
 const peerList = document.querySelector<HTMLUListElement>('#peers')!
 const logBox = document.querySelector<HTMLPreElement>('#log')!
 
-tokenInput.value = new URLSearchParams(location.search).get('token') ?? ''
+tokenInput.value = urlParams.get('token') ?? ''
+if (iceServers.length > 0) log(`TURN servers from link${iceTransportPolicy === 'relay' ? ', relay only' : ''}`)
 
 function log(text: string) {
   logBox.textContent += `${new Date().toLocaleTimeString()}  ${text}\n`
@@ -138,7 +145,32 @@ function onConnect(transport: types.Transport) {
       .then(() => callback())
       .catch(errback)
   })
-  transport.on('connectionstatechange', (state) => log(`${transport.direction} transport: ${state}`))
+  transport.on('connectionstatechange', (state) => {
+    log(`${transport.direction} transport: ${state}`)
+    if (state === 'connected') logPath(transport).catch(showError)
+  })
+}
+
+async function logPath(transport: types.Transport) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const stats = await transport.getStats()
+    const all = [...stats.values()] as Record<string, unknown>[]
+    const selectedId = all.find((s) => s.type === 'transport')?.selectedCandidatePairId
+    const pair =
+      all.find((s) => s.id === selectedId) ??
+      all.find((s) => s.type === 'candidate-pair' && s.state === 'succeeded' && s.nominated)
+    const local = all.find((s) => s.id === pair?.localCandidateId)
+    const remote = all.find((s) => s.id === pair?.remoteCandidateId)
+    if (local && remote) {
+      const via = local.candidateType === 'relay' ? ` via TURN ${String(local.address)} (${String(local.relayProtocol)})` : ''
+      log(
+        `${transport.direction} path: ${String(local.candidateType)} ${String(local.protocol)}${via} -> SFU ${String(remote.address)}:${String(remote.port)}`,
+      )
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  log(`${transport.direction} path: unknown (no selected candidate pair in stats)`)
 }
 
 async function consume(peerId: string, producerId: string) {
@@ -171,7 +203,7 @@ async function join(token: string) {
   await device.load({ routerRtpCapabilities: reply.routerRtpCapabilities })
 
   const recvParams = await request<types.TransportOptions>('createWebRtcTransport', { direction: 'recv' })
-  recvTransport = device.createRecvTransport(recvParams)
+  recvTransport = device.createRecvTransport({ ...recvParams, iceServers, iceTransportPolicy })
   onConnect(recvTransport)
 
   for (const peer of reply.peers) {
@@ -182,7 +214,7 @@ async function join(token: string) {
   }
 
   const sendParams = await request<types.TransportOptions>('createWebRtcTransport', { direction: 'send' })
-  const sendTransport = device.createSendTransport(sendParams)
+  const sendTransport = device.createSendTransport({ ...sendParams, iceServers, iceTransportPolicy })
   onConnect(sendTransport)
   sendTransport.on('produce', ({ kind, rtpParameters }, callback, errback) => {
     request<{ id: string }>('produce', { transportId: sendTransport.id, kind, rtpParameters })
