@@ -12,6 +12,7 @@ const iceTransportPolicy: RTCIceTransportPolicy = urlParams.get('relay') === '1'
 const joinButton = document.querySelector<HTMLButtonElement>('#join')!
 const leaveButton = document.querySelector<HTMLButtonElement>('#leave')!
 const restartIceButton = document.querySelector<HTMLButtonElement>('#restart-ice')!
+const muteButton = document.querySelector<HTMLButtonElement>('#mute')!
 const tokenInput = document.querySelector<HTMLInputElement>('#token')!
 const peerList = document.querySelector<HTMLUListElement>('#peers')!
 const logBox = document.querySelector<HTMLPreElement>('#log')!
@@ -29,11 +30,12 @@ type Notification =
   | { method: 'peerLeft'; data: { peerId: string } }
   | { method: 'newProducer'; data: { peerId: string; producerId: string } }
   | { method: 'consumerClosed'; data: { consumerId: string } }
+  | { method: 'peerMuted'; data: { peerId: string; muted: boolean } }
 type JoinReply = {
   peerId: string
   roomId: string
   routerRtpCapabilities: types.RtpCapabilities
-  peers: { id: string; producerIds: string[] }[]
+  peers: { id: string; producerIds: string[]; muted: boolean }[]
 }
 
 let ws: WebSocket | null = null
@@ -92,6 +94,7 @@ let myId = ''
 let device: Device | null = null
 let recvTransport: types.Transport | null = null
 const transports: types.Transport[] = []
+let producer: types.Producer | null = null
 const restarting = new Set<string>()
 const waitingProducers: { peerId: string; producerId: string }[] = []
 const consumers = new Map<string, { consumer: types.Consumer; peerId: string; audio: HTMLAudioElement }>()
@@ -100,9 +103,18 @@ const peerItems = new Map<string, HTMLLIElement>()
 function addPeer(peerId: string) {
   if (peerItems.has(peerId)) return
   const item = document.createElement('li')
-  item.textContent = peerId === myId ? `${peerId} (you)` : peerId
+  const name = document.createElement('span')
+  name.textContent = peerId === myId ? `${peerId} (you)` : peerId
+  const mutedMark = document.createElement('span')
+  mutedMark.className = 'muted-mark'
+  item.append(name, mutedMark, ' ')
   peerList.append(item)
   peerItems.set(peerId, item)
+}
+
+function showMuted(peerId: string, muted: boolean) {
+  const mark = peerItems.get(peerId)?.querySelector('.muted-mark')
+  if (mark) mark.textContent = muted ? ' 🔇' : ''
 }
 
 function removePeer(peerId: string) {
@@ -139,6 +151,10 @@ function handleNotification(msg: Notification) {
       break
     case 'consumerClosed':
       closeConsumer(msg.data.consumerId)
+      break
+    case 'peerMuted':
+      log(`${msg.data.peerId} ${msg.data.muted ? 'muted' : 'unmuted'}`)
+      showMuted(msg.data.peerId, msg.data.muted)
       break
   }
 }
@@ -222,7 +238,10 @@ async function join(token: string) {
   myId = reply.peerId
   log(`joined ${reply.roomId} as ${reply.peerId}, ${reply.peers.length} already here`)
   addPeer(reply.peerId)
-  for (const peer of reply.peers) addPeer(peer.id)
+  for (const peer of reply.peers) {
+    addPeer(peer.id)
+    showMuted(peer.id, peer.muted)
+  }
 
   device = await Device.factory()
   await device.load({ routerRtpCapabilities: reply.routerRtpCapabilities })
@@ -250,7 +269,8 @@ async function join(token: string) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
   const track = stream.getAudioTracks()[0]
   if (!track) throw new Error('No microphone found')
-  await sendTransport.produce({ track })
+  producer = await sendTransport.produce({ track })
+  muteButton.disabled = false
   log(`microphone on: ${track.label}`)
 }
 
@@ -276,6 +296,23 @@ joinButton.addEventListener('click', () => {
 })
 
 leaveButton.addEventListener('click', () => location.reload())
+
+async function setMuted(muted: boolean) {
+  if (!producer) return
+  if (muted) producer.pause()
+  await request('setMuted', { muted })
+  if (!muted) producer.resume()
+  muteButton.textContent = muted ? 'Unmute' : 'Mute'
+  showMuted(myId, muted)
+  log(muted ? 'you muted' : 'you unmuted')
+}
+
+muteButton.addEventListener('click', () => {
+  muteButton.disabled = true
+  setMuted(!producer?.paused)
+    .catch(showError)
+    .finally(() => (muteButton.disabled = false))
+})
 
 restartIceButton.addEventListener('click', () => {
   for (const transport of transports) restartIce(transport).catch(showError)

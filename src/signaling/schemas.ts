@@ -57,6 +57,11 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
     method: z.literal('restartIce'),
     data: z.object({ transportId: z.string() }),
   }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('setMuted'),
+    data: z.object({ muted: z.boolean() }),
+  }),
 ])
 
 export type ClientRequest = z.infer<typeof clientRequestSchema>
@@ -66,3 +71,4 @@ export type ServerNotification =
   | { method: 'peerLeft'; data: { peerId: string } }
   | { method: 'newProducer'; data: { peerId: string; producerId: string } }
   | { method: 'consumerClosed'; data: { consumerId: string } }
+  | { method: 'peerMuted'; data: { peerId: string; muted: boolean } }

@@ -269,6 +269,21 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       break
     }
 
+    case 'setMuted': {
+      const producer = [...peer.producers.values()][0]
+      if (!producer) {
+        throw new ClientError('not_found', 'producer')
+      }
+      if (req.data.muted) {
+        await producer.pause()
+      } else {
+        await producer.resume()
+      }
+      notifyOthers(room, peer, { method: 'peerMuted', data: { peerId: peer.id, muted: req.data.muted } })
+      send(socket, { id: req.id, ok: true, data: {} })
+      break
+    }
+
     default: {
       const unhandled: never = req
       throw new Error(`Unhandled method: ${JSON.stringify(unhandled)}`)
@@ -307,6 +322,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
         .map((other) => ({
           id: other.id,
           producerIds: [...other.producers.keys()],
+          muted: [...other.producers.values()].some((p) => p.paused),
         })),
     },
   })
