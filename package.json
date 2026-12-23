@@ -23,6 +23,7 @@
     "fake-api:test": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.deploy dev/fake-main-api.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "deploy:test": "set -a && . ./.env.deploy && set +a && scripts/deploy.sh",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "format": "prettier --write .",
