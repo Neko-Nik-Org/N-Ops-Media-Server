@@ -1,7 +1,8 @@
 import { Device, type types } from 'mediasoup-client'
 
 const urlParams = new URLSearchParams(location.search)
-const wsUrl = urlParams.get('ws') ?? 'ws://127.0.0.1:4443'
+const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+const wsUrl = urlParams.get('ws') ?? (isLocal ? 'ws://127.0.0.1:4443' : `wss://${location.host}/ws`)
 const iceParam = urlParams.get('ice')
 const iceServers: RTCIceServer[] = iceParam
   ? (JSON.parse(atob(iceParam.replace(/-/g, '+').replace(/_/g, '/'))) as RTCIceServer[])
