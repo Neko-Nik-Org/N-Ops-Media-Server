@@ -63,6 +63,11 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
   }),
   z.object({
     id: z.number().int().positive(),
+    method: z.literal('chatMessage'),
+    data: z.object({ text: z.string().trim().min(1).max(2000) }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
     method: z.literal('pauseProducer'),
     data: z.object({ producerId: z.string() }),
   }),
@@ -103,3 +108,4 @@ export type ServerNotification =
   | { method: 'producerPaused'; data: { peerId: string; producerId: string; source: MediaSource; paused: boolean } }
   | { method: 'consumerClosed'; data: { consumerId: string } }
   | { method: 'activeSpeaker'; data: { peerId: string } }
+  | { method: 'chatMessage'; data: { id: string; peerId: string; text: string; ts: string } }

@@ -1,6 +1,7 @@
 export type ErrorCode =
   | 'invalid_json'
   | 'invalid_request'
+  | 'rate_limited'
   | 'unauthorized'
   | 'not_joined'
   | 'already_joined'

@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import type { types } from 'mediasoup'
 import { WebSocket, WebSocketServer } from 'ws'
 import { config } from '../config/index.js'
 import { emitEvent } from '../events/main-api.js'
 import { ClientError, type ErrorCode } from './errors.js'
+import { RateLimiter } from './rate-limiter.js'
 import { clientRequestSchema, type ClientRequest, type ProducerInfo, type ServerNotification } from './schemas.js'
 import { sourceKinds } from '../media/codecs.js'
 import type { Room } from '../media/room.js'
@@ -18,21 +20,11 @@ type Connection = {
   peer: Peer | null
   queue: Promise<void>
   pending: number
-  tokens: number
-  lastRefill: number
+  messages: RateLimiter
+  chat: RateLimiter
 }
 const watchedRooms = new WeakSet<Room>()
 const MAX_PENDING_REQUESTS = 100
-
-function takeMessageToken(conn: Connection) {
-  const now = Date.now()
-  const { messagesPerSecond, messageBurst } = config.limits
-  conn.tokens = Math.min(messageBurst, conn.tokens + ((now - conn.lastRefill) / 1000) * messagesPerSecond)
-  conn.lastRefill = now
-  if (conn.tokens < 1) return false
-  conn.tokens -= 1
-  return true
-}
 
 type ServerMessage =
   { id: number | null; ok: true; data: unknown } | { id: number | null; ok: false; error: ErrorCode } | ServerNotification
@@ -67,15 +59,15 @@ export async function startSignalingServer(): Promise<void> {
       peer: null,
       queue: Promise.resolve(),
       pending: 0,
-      tokens: config.limits.messageBurst,
-      lastRefill: Date.now(),
+      messages: new RateLimiter(config.limits.messagesPerSecond, config.limits.messageBurst),
+      chat: new RateLimiter(config.limits.chatMessagesPerSecond, config.limits.chatBurst),
     }
     const joinTimer = setTimeout(() => {
       if (!conn.peer) socket.close(4002, 'Join timeout')
     }, config.limits.joinTimeoutMs)
 
     socket.on('message', (data) => {
-      if (!takeMessageToken(conn) || conn.pending >= MAX_PENDING_REQUESTS) {
+      if (!conn.messages.take() || conn.pending >= MAX_PENDING_REQUESTS) {
         socket.close(4003, 'Rate limit')
         return
       }
@@ -266,6 +258,14 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       if (!consumer) throw new ClientError('not_found', 'consumer')
       await consumer.resume()
       send(socket, { id: req.id, ok: true, data: {} })
+      break
+    }
+
+    case 'chatMessage': {
+      if (!conn.chat.take()) throw new ClientError('rate_limited', 'chat')
+      const message = { id: randomUUID(), peerId: peer.id, text: req.data.text, ts: new Date().toISOString() }
+      send(socket, { id: req.id, ok: true, data: { id: message.id, ts: message.ts } })
+      notifyOthers(room, peer, { method: 'chatMessage', data: message })
       break
     }
 

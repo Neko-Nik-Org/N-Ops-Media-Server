@@ -39,6 +39,33 @@
       .tile select {
         margin-top: 0.4rem;
       }
+      #chat {
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        padding: 0.5rem;
+        margin-bottom: 1rem;
+      }
+      #messages {
+        list-style: none;
+        padding: 0;
+        margin: 0 0 0.5rem;
+        max-height: 12rem;
+        overflow: auto;
+      }
+      #messages li {
+        margin: 0.2rem 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #messages .who {
+        font-weight: bold;
+        margin-right: 0.4rem;
+      }
+      #messages .when {
+        color: #888;
+        font-size: 0.8em;
+        margin-right: 0.4rem;
+      }
       pre {
         background: #f4f4f4;
         padding: 1rem;
@@ -61,6 +88,11 @@
       <button id="restart-ice" disabled>Restart ICE</button>
     </p>
     <div id="tiles"></div>
+    <form id="chat">
+      <ul id="messages"></ul>
+      <input id="chat-text" placeholder="message" maxlength="2000" size="60" disabled />
+      <button id="chat-send" disabled>Send</button>
+    </form>
     <pre id="log"></pre>
     <script type="module" src="./main.ts"></script>
   </body>

@@ -10,6 +10,7 @@ type Notification =
   | { method: 'producerPaused'; data: { peerId: string; producerId: string; source: Source; paused: boolean } }
   | { method: 'consumerClosed'; data: { consumerId: string } }
   | { method: 'activeSpeaker'; data: { peerId: string } }
+  | { method: 'chatMessage'; data: { id: string; peerId: string; text: string; ts: string } }
 type JoinReply = {
   peerId: string
   roomId: string
@@ -38,6 +39,10 @@ const screenButton = $<HTMLButtonElement>('#screen')
 const tokenInput = $<HTMLInputElement>('#token')
 const tilesBox = $<HTMLDivElement>('#tiles')
 const logBox = $<HTMLPreElement>('#log')
+const chatForm = $<HTMLFormElement>('#chat')
+const chatText = $<HTMLInputElement>('#chat-text')
+const chatSend = $<HTMLButtonElement>('#chat-send')
+const messagesList = $<HTMLUListElement>('#messages')
 
 tokenInput.value = urlParams.get('token') ?? ''
 if (iceServers.length > 0) log(`TURN servers from link${iceTransportPolicy === 'relay' ? ', relay only' : ''}`)
@@ -69,7 +74,8 @@ function connect(): Promise<void> {
         4003: 'rate limited',
       }
       log(reasons[event.code] ?? `socket closed (code ${event.code})`)
-      for (const button of [muteButton, cameraButton, screenButton, restartIceButton]) button.disabled = true
+      for (const control of [muteButton, cameraButton, screenButton, restartIceButton, chatText, chatSend])
+        control.disabled = true
       for (const waiting of pending.values()) waiting.reject(new Error('socket closed'))
       pending.clear()
       reject(new Error('cannot connect'))
@@ -193,6 +199,9 @@ function handleNotification(msg: Notification) {
     case 'consumerClosed':
       closeConsumer(msg.data.consumerId)
       break
+    case 'chatMessage':
+      showChatMessage(msg.data.peerId, msg.data.text, msg.data.ts)
+      break
     case 'activeSpeaker': {
       const previous = speaking.peerId
       speaking.peerId = msg.data.peerId
@@ -201,6 +210,19 @@ function handleNotification(msg: Notification) {
       break
     }
   }
+}
+
+function showChatMessage(peerId: string, text: string, ts: string) {
+  const item = document.createElement('li')
+  const when = document.createElement('span')
+  when.className = 'when'
+  when.textContent = new Date(ts).toLocaleTimeString()
+  const who = document.createElement('span')
+  who.className = 'who'
+  who.textContent = peerId === myId ? 'you' : peerId
+  item.append(when, who, text)
+  messagesList.append(item)
+  messagesList.scrollTop = messagesList.scrollHeight
 }
 
 function onProducerPaused(peerId: string, source: Source, paused: boolean) {
@@ -408,6 +430,8 @@ joinButton.addEventListener('click', () => {
     .then(() => {
       leaveButton.disabled = false
       restartIceButton.disabled = false
+      chatText.disabled = false
+      chatSend.disabled = false
     })
     .catch((err: unknown) => {
       showError(err)
@@ -444,3 +468,20 @@ withButton(muteButton, async () => {
 
 withButton(cameraButton, () => (producers.has('camera') ? stopProducer('camera') : startCamera()))
 withButton(screenButton, () => (producers.has('screen') ? stopProducer('screen') : startScreen()))
+
+chatForm.addEventListener('submit', (event) => {
+  event.preventDefault()
+  const text = chatText.value.trim()
+  if (!text) return
+  chatSend.disabled = true
+  request<{ id: string; ts: string }>('chatMessage', { text })
+    .then(({ ts }) => {
+      showChatMessage(myId, text, ts)
+      chatText.value = ''
+    })
+    .catch(showError)
+    .finally(() => {
+      chatSend.disabled = false
+      chatText.focus()
+    })
+})

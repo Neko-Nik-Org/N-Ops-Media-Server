@@ -34,6 +34,8 @@ export const config = {
     messagesPerSecond: env.MESSAGES_PER_SECOND,
     messageBurst: env.MESSAGE_BURST,
     roomIdleTimeoutMs: env.ROOM_IDLE_TIMEOUT_MS,
+    chatMessagesPerSecond: env.CHAT_MESSAGES_PER_SECOND,
+    chatBurst: env.CHAT_BURST,
     maxIncomingBitrate: env.MAX_INCOMING_BITRATE,
     initialOutgoingBitrate: env.INITIAL_OUTGOING_BITRATE,
   },
