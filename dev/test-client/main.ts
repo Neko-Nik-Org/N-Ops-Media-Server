@@ -31,10 +31,12 @@ type Notification =
   | { method: 'newProducer'; data: { peerId: string; producerId: string } }
   | { method: 'consumerClosed'; data: { consumerId: string } }
   | { method: 'peerMuted'; data: { peerId: string; muted: boolean } }
+  | { method: 'activeSpeaker'; data: { peerId: string } }
 type JoinReply = {
   peerId: string
   roomId: string
   routerRtpCapabilities: types.RtpCapabilities
+  activeSpeakerId: string | null
   peers: { id: string; producerIds: string[]; muted: boolean }[]
 }
 
@@ -107,9 +109,19 @@ function addPeer(peerId: string) {
   name.textContent = peerId === myId ? `${peerId} (you)` : peerId
   const mutedMark = document.createElement('span')
   mutedMark.className = 'muted-mark'
-  item.append(name, mutedMark, ' ')
+  const speakingMark = document.createElement('span')
+  speakingMark.className = 'speaking-mark'
+  item.append(speakingMark, name, mutedMark, ' ')
   peerList.append(item)
   peerItems.set(peerId, item)
+}
+
+function showActiveSpeaker(peerId: string | null) {
+  for (const [id, item] of peerItems) {
+    const mark = item.querySelector('.speaking-mark')
+    if (mark) mark.textContent = id === peerId ? '🟢 ' : ''
+    item.style.fontWeight = id === peerId ? 'bold' : ''
+  }
 }
 
 function showMuted(peerId: string, muted: boolean) {
@@ -151,6 +163,9 @@ function handleNotification(msg: Notification) {
       break
     case 'consumerClosed':
       closeConsumer(msg.data.consumerId)
+      break
+    case 'activeSpeaker':
+      showActiveSpeaker(msg.data.peerId)
       break
     case 'peerMuted':
       log(`${msg.data.peerId} ${msg.data.muted ? 'muted' : 'unmuted'}`)
@@ -242,6 +257,7 @@ async function join(token: string) {
     addPeer(peer.id)
     showMuted(peer.id, peer.muted)
   }
+  showActiveSpeaker(reply.activeSpeakerId)
 
   device = await Device.factory()
   await device.load({ routerRtpCapabilities: reply.routerRtpCapabilities })

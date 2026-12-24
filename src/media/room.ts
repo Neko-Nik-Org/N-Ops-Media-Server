@@ -1,13 +1,26 @@
 import type { types } from 'mediasoup'
+import { EventEmitter } from 'node:events'
 import type { Peer } from './peer.js'
 
-export class Room {
+export class Room extends EventEmitter<{
+  activeSpeaker: [peerId: string]
+}> {
   readonly peers = new Map<string, Peer>()
   emptySince: number | null = Date.now()
+  activeSpeakerId: string | null = null
   constructor(
     readonly id: string,
     readonly router: types.Router,
-  ) {}
+    readonly speakerObserver: types.ActiveSpeakerObserver,
+  ) {
+    super()
+    speakerObserver.on('dominantspeaker', ({ producer }) => {
+      const peerId = producer.appData.peerId
+      if (typeof peerId !== 'string') return
+      this.activeSpeakerId = peerId
+      this.emit('activeSpeaker', peerId)
+    })
+  }
 
   addPeer(peer: Peer) {
     this.peers.set(peer.id, peer)

@@ -28,8 +28,9 @@ export async function getOrCreateRoom(roomId: string) {
   if (!pending) {
     pending = pickWorker()
       .createRouter({ mediaCodecs })
-      .then((router) => {
-        const room = new Room(roomId, router)
+      .then(async (router) => {
+        const speakerObserver = await router.createActiveSpeakerObserver({ interval: 300 })
+        const room = new Room(roomId, router, speakerObserver)
         rooms.set(roomId, room)
         return room
       })

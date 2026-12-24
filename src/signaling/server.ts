@@ -19,7 +19,7 @@ type Connection = {
   tokens: number
   lastRefill: number
 }
-
+const watchedRooms = new WeakSet<Room>()
 const MAX_PENDING_REQUESTS = 100
 
 function takeMessageToken(conn: Connection) {
@@ -220,8 +220,10 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       const producer = await transport.produce({
         kind: req.data.kind,
         rtpParameters: req.data.rtpParameters as types.RtpParameters,
+        appData: { peerId: peer.id },
       })
       peer.producers.set(producer.id, producer)
+      await room.speakerObserver.addProducer({ producerId: producer.id })
       notifyOthers(room, peer, { method: 'newProducer', data: { peerId: peer.id, producerId: producer.id } })
       producer.on('transportclose', () => peer.producers.delete(producer.id))
       console.info(`producer created id:${producer.id} kind:${producer.kind}`)
@@ -305,6 +307,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
 
   const peer = new Peer(userId)
   room.addPeer(peer)
+  watchRoom(room)
   conn.room = room
   conn.peer = peer
   connections.set(peer, conn)
@@ -317,6 +320,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
       peerId: peer.id,
       roomId: room.id,
       routerRtpCapabilities: room.router.rtpCapabilities,
+      activeSpeakerId: room.activeSpeakerId,
       peers: [...room.peers.values()]
         .filter((other) => other !== peer)
         .map((other) => ({
@@ -342,4 +346,15 @@ function tokenErrorReason(err: unknown) {
   if (!(err instanceof Error)) return 'unknown'
   if ('code' in err && typeof err.code === 'string') return err.code
   return err.message.slice(0, 80)
+}
+
+function watchRoom(room: Room) {
+  if (watchedRooms.has(room)) return
+  watchedRooms.add(room)
+  room.on('activeSpeaker', (peerId) => {
+    for (const p of room.peers.values()) {
+      const c = connections.get(p)
+      if (c) send(c.socket, { method: 'activeSpeaker', data: { peerId } })
+    }
+  })
 }

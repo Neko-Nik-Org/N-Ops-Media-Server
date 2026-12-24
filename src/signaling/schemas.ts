@@ -72,3 +72,4 @@ export type ServerNotification =
   | { method: 'newProducer'; data: { peerId: string; producerId: string } }
   | { method: 'consumerClosed'; data: { consumerId: string } }
   | { method: 'peerMuted'; data: { peerId: string; muted: boolean } }
+  | { method: 'activeSpeaker'; data: { peerId: string } }
