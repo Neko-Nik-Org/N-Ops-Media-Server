@@ -1,5 +1,24 @@
 import { Device, type types } from 'mediasoup-client'
 
+type Source = 'mic' | 'camera' | 'screen' | 'screen-audio'
+type ProducerInfo = { producerId: string; kind: 'audio' | 'video'; source: Source; paused: boolean }
+type Response = { id: number | null; ok: true; data: unknown } | { id: number | null; ok: false; error: string }
+type Notification =
+  | { method: 'peerJoined'; data: { peerId: string } }
+  | { method: 'peerLeft'; data: { peerId: string } }
+  | { method: 'newProducer'; data: ProducerInfo & { peerId: string } }
+  | { method: 'producerPaused'; data: { peerId: string; producerId: string; source: Source; paused: boolean } }
+  | { method: 'consumerClosed'; data: { consumerId: string } }
+  | { method: 'activeSpeaker'; data: { peerId: string } }
+type JoinReply = {
+  peerId: string
+  roomId: string
+  routerRtpCapabilities: types.RtpCapabilities
+  activeSpeakerId: string | null
+  peers: { id: string; producers: ProducerInfo[] }[]
+}
+type ConsumeReply = types.ConsumerOptions & { source: Source; producerPaused: boolean }
+
 const urlParams = new URLSearchParams(location.search)
 const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
 const wsUrl = urlParams.get('ws') ?? (isLocal ? 'ws://127.0.0.1:4443' : `wss://${location.host}/ws`)
@@ -9,35 +28,26 @@ const iceServers: RTCIceServer[] = iceParam
   : []
 const iceTransportPolicy: RTCIceTransportPolicy = urlParams.get('relay') === '1' ? 'relay' : 'all'
 
-const joinButton = document.querySelector<HTMLButtonElement>('#join')!
-const leaveButton = document.querySelector<HTMLButtonElement>('#leave')!
-const restartIceButton = document.querySelector<HTMLButtonElement>('#restart-ice')!
-const muteButton = document.querySelector<HTMLButtonElement>('#mute')!
-const tokenInput = document.querySelector<HTMLInputElement>('#token')!
-const peerList = document.querySelector<HTMLUListElement>('#peers')!
-const logBox = document.querySelector<HTMLPreElement>('#log')!
+const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!
+const joinButton = $<HTMLButtonElement>('#join')
+const leaveButton = $<HTMLButtonElement>('#leave')
+const restartIceButton = $<HTMLButtonElement>('#restart-ice')
+const muteButton = $<HTMLButtonElement>('#mute')
+const cameraButton = $<HTMLButtonElement>('#camera')
+const screenButton = $<HTMLButtonElement>('#screen')
+const tokenInput = $<HTMLInputElement>('#token')
+const tilesBox = $<HTMLDivElement>('#tiles')
+const logBox = $<HTMLPreElement>('#log')
 
 tokenInput.value = urlParams.get('token') ?? ''
 if (iceServers.length > 0) log(`TURN servers from link${iceTransportPolicy === 'relay' ? ', relay only' : ''}`)
 
 function log(text: string) {
-  logBox.textContent += `${new Date().toLocaleTimeString()}  ${text}\n`
+  logBox.textContent = `${new Date().toLocaleTimeString()}  ${text}\n${logBox.textContent}`
 }
 
-type Response = { id: number | null; ok: true; data: unknown } | { id: number | null; ok: false; error: string }
-type Notification =
-  | { method: 'peerJoined'; data: { peerId: string } }
-  | { method: 'peerLeft'; data: { peerId: string } }
-  | { method: 'newProducer'; data: { peerId: string; producerId: string } }
-  | { method: 'consumerClosed'; data: { consumerId: string } }
-  | { method: 'peerMuted'; data: { peerId: string; muted: boolean } }
-  | { method: 'activeSpeaker'; data: { peerId: string } }
-type JoinReply = {
-  peerId: string
-  roomId: string
-  routerRtpCapabilities: types.RtpCapabilities
-  activeSpeakerId: string | null
-  peers: { id: string; producerIds: string[]; muted: boolean }[]
+function showError(err: unknown) {
+  log(`error: ${err instanceof Error ? err.message : String(err)}`)
 }
 
 let ws: WebSocket | null = null
@@ -59,21 +69,15 @@ function connect(): Promise<void> {
         4003: 'rate limited',
       }
       log(reasons[event.code] ?? `socket closed (code ${event.code})`)
-      leaveButton.disabled = true
+      for (const button of [muteButton, cameraButton, screenButton, restartIceButton]) button.disabled = true
       for (const waiting of pending.values()) waiting.reject(new Error('socket closed'))
       pending.clear()
       reject(new Error('cannot connect'))
     })
     socket.addEventListener('message', (event) => {
       const msg = JSON.parse(event.data as string) as Response | Notification
-      if (!('id' in msg)) {
-        handleNotification(msg)
-        return
-      }
-      if (msg.id === null) {
-        log(`server error without id: ${msg.ok ? '' : msg.error}`)
-        return
-      }
+      if (!('id' in msg)) return handleNotification(msg)
+      if (msg.id === null) return log(`server error without id: ${msg.ok ? '' : msg.error}`)
       const waiting = pending.get(msg.id)
       if (!waiting) return
       pending.delete(msg.id)
@@ -83,7 +87,7 @@ function connect(): Promise<void> {
   })
 }
 
-function request<T>(method: string, data?: unknown): Promise<T> {
+function request<T = unknown>(method: string, data?: unknown): Promise<T> {
   if (!ws) return Promise.reject(new Error('not connected'))
   const id = nextId++
   ws.send(JSON.stringify({ id, method, data }))
@@ -94,84 +98,117 @@ function request<T>(method: string, data?: unknown): Promise<T> {
 
 let myId = ''
 let device: Device | null = null
+let sendTransport: types.Transport | null = null
 let recvTransport: types.Transport | null = null
 const transports: types.Transport[] = []
-let producer: types.Producer | null = null
 const restarting = new Set<string>()
-const waitingProducers: { peerId: string; producerId: string }[] = []
-const consumers = new Map<string, { consumer: types.Consumer; peerId: string; audio: HTMLAudioElement }>()
-const peerItems = new Map<string, HTMLLIElement>()
+const producers = new Map<Source, types.Producer>()
+const waitingProducers: (ProducerInfo & { peerId: string })[] = []
+const consumers = new Map<string, { consumer: types.Consumer; peerId: string; source: Source; element: HTMLMediaElement }>()
 
-function addPeer(peerId: string) {
-  if (peerItems.has(peerId)) return
-  const item = document.createElement('li')
-  const name = document.createElement('span')
-  name.textContent = peerId === myId ? `${peerId} (you)` : peerId
-  const mutedMark = document.createElement('span')
-  mutedMark.className = 'muted-mark'
-  const speakingMark = document.createElement('span')
-  speakingMark.className = 'speaking-mark'
-  item.append(speakingMark, name, mutedMark, ' ')
-  peerList.append(item)
-  peerItems.set(peerId, item)
+type Tile = {
+  root: HTMLDivElement
+  name: HTMLDivElement
+  camera: HTMLVideoElement
+  screen: HTMLVideoElement
+  media: HTMLDivElement
 }
+const tiles = new Map<string, Tile>()
 
-function showActiveSpeaker(peerId: string | null) {
-  for (const [id, item] of peerItems) {
-    const mark = item.querySelector('.speaking-mark')
-    if (mark) mark.textContent = id === peerId ? '🟢 ' : ''
-    item.style.fontWeight = id === peerId ? 'bold' : ''
+function tileFor(peerId: string): Tile {
+  const existing = tiles.get(peerId)
+  if (existing) return existing
+  const root = document.createElement('div')
+  root.className = 'tile'
+  const name = document.createElement('div')
+  name.className = 'name'
+  const camera = document.createElement('video')
+  const screen = document.createElement('video')
+  for (const video of [camera, screen]) {
+    video.autoplay = true
+    video.playsInline = true
+    video.muted = true
+    video.hidden = true
   }
+  screen.className = 'screen'
+  const media = document.createElement('div')
+  root.append(name, camera, screen, media)
+  tilesBox.append(root)
+  const tile = { root, name, camera, screen, media }
+  tiles.set(peerId, tile)
+  renderName(peerId)
+  return tile
 }
 
-function showMuted(peerId: string, muted: boolean) {
-  const mark = peerItems.get(peerId)?.querySelector('.muted-mark')
-  if (mark) mark.textContent = muted ? ' 🔇' : ''
+const speaking = { peerId: null as string | null }
+const micPaused = new Map<string, boolean>()
+
+function renderName(peerId: string) {
+  const tile = tiles.get(peerId)
+  if (!tile) return
+  const you = peerId === myId ? ' (you)' : ''
+  const mic = micPaused.get(peerId) ? ' 🔇' : ''
+  tile.name.textContent = `${speaking.peerId === peerId ? '🟢 ' : ''}${peerId}${you}${mic}`
+  tile.root.classList.toggle('speaking', speaking.peerId === peerId)
 }
 
 function removePeer(peerId: string) {
-  for (const [consumerId, entry] of consumers) {
-    if (entry.peerId === peerId) closeConsumer(consumerId)
-  }
-  peerItems.get(peerId)?.remove()
-  peerItems.delete(peerId)
+  for (const [consumerId, entry] of consumers) if (entry.peerId === peerId) closeConsumer(consumerId)
+  tiles.get(peerId)?.root.remove()
+  tiles.delete(peerId)
 }
 
 function closeConsumer(consumerId: string) {
   const entry = consumers.get(consumerId)
   if (!entry) return
   entry.consumer.close()
-  entry.audio.remove()
   consumers.delete(consumerId)
-  log(`stopped hearing ${entry.peerId}`)
+  if (entry.element instanceof HTMLVideoElement) {
+    entry.element.srcObject = null
+    entry.element.hidden = true
+    entry.element.parentElement?.querySelector(`[data-consumer="${consumerId}"]`)?.remove()
+  } else {
+    entry.element.remove()
+  }
 }
 
 function handleNotification(msg: Notification) {
   switch (msg.method) {
     case 'peerJoined':
       log(`${msg.data.peerId} joined`)
-      addPeer(msg.data.peerId)
+      tileFor(msg.data.peerId)
       break
     case 'peerLeft':
       log(`${msg.data.peerId} left`)
       removePeer(msg.data.peerId)
       break
     case 'newProducer':
-      log(`${msg.data.peerId} started producing`)
-      if (recvTransport) consume(msg.data.peerId, msg.data.producerId).catch(showError)
+      log(`${msg.data.peerId} started ${msg.data.source}`)
+      if (recvTransport) consume(msg.data).catch(showError)
       else waitingProducers.push(msg.data)
+      break
+    case 'producerPaused':
+      onProducerPaused(msg.data.peerId, msg.data.source, msg.data.paused)
       break
     case 'consumerClosed':
       closeConsumer(msg.data.consumerId)
       break
-    case 'activeSpeaker':
-      showActiveSpeaker(msg.data.peerId)
+    case 'activeSpeaker': {
+      const previous = speaking.peerId
+      speaking.peerId = msg.data.peerId
+      if (previous) renderName(previous)
+      renderName(msg.data.peerId)
       break
-    case 'peerMuted':
-      log(`${msg.data.peerId} ${msg.data.muted ? 'muted' : 'unmuted'}`)
-      showMuted(msg.data.peerId, msg.data.muted)
-      break
+    }
   }
+}
+
+function onProducerPaused(peerId: string, source: Source, paused: boolean) {
+  if (source === 'mic') {
+    micPaused.set(peerId, paused)
+    renderName(peerId)
+  }
+  if (source === 'camera') tileFor(peerId).camera.hidden = paused
 }
 
 function onConnect(transport: types.Transport) {
@@ -183,7 +220,6 @@ function onConnect(transport: types.Transport) {
   transports.push(transport)
   transport.on('connectionstatechange', (state) => {
     log(`${transport.direction} transport: ${state}`)
-    if (state === 'connected') logPath(transport).catch(showError)
     if (state === 'failed') restartIce(transport).catch(showError)
     if (state === 'disconnected') {
       setTimeout(() => {
@@ -207,57 +243,137 @@ async function restartIce(transport: types.Transport) {
   }
 }
 
-async function logPath(transport: types.Transport) {
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const stats = await transport.getStats()
-    const all = [...stats.values()] as Record<string, unknown>[]
-    const selectedId = all.find((s) => s.type === 'transport')?.selectedCandidatePairId
-    const pair =
-      all.find((s) => s.id === selectedId) ??
-      all.find((s) => s.type === 'candidate-pair' && s.state === 'succeeded' && s.nominated)
-    const local = all.find((s) => s.id === pair?.localCandidateId)
-    const remote = all.find((s) => s.id === pair?.remoteCandidateId)
-    if (local && remote) {
-      const via = local.candidateType === 'relay' ? ` via TURN ${String(local.address)} (${String(local.relayProtocol)})` : ''
-      log(
-        `${transport.direction} path: ${String(local.candidateType)} ${String(local.protocol)}${via} -> SFU ${String(remote.address)}:${String(remote.port)}`,
-      )
-      return
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  log(`${transport.direction} path: unknown (no selected candidate pair in stats)`)
-}
-
-async function consume(peerId: string, producerId: string) {
+async function consume(info: ProducerInfo & { peerId: string }) {
   if (!device || !recvTransport) return
-  const params = await request<types.ConsumerOptions>('consume', {
+  const params = await request<ConsumeReply>('consume', {
     transportId: recvTransport.id,
-    producerId,
+    producerId: info.producerId,
     rtpCapabilities: device.recvRtpCapabilities,
   })
   const consumer = await recvTransport.consume(params)
-  await request('resumeConsumer', { consumerId: consumer.id })
+  const tile = tileFor(info.peerId)
+  let element: HTMLMediaElement
 
-  const audio = document.createElement('audio')
-  audio.autoplay = true
-  audio.controls = true
-  audio.srcObject = new MediaStream([consumer.track])
-  peerItems.get(peerId)?.append(audio)
-  consumers.set(consumer.id, { consumer, peerId, audio })
-  log(`hearing ${peerId}`)
+  if (consumer.kind === 'audio') {
+    element = document.createElement('audio')
+    element.autoplay = true
+    tile.media.append(element)
+  } else {
+    element = params.source === 'screen' ? tile.screen : tile.camera
+    element.hidden = params.source === 'camera' && params.producerPaused
+    if (params.source === 'camera') tile.media.append(qualityPicker(consumer.id))
+  }
+  element.srcObject = new MediaStream([consumer.track])
+  consumers.set(consumer.id, { consumer, peerId: info.peerId, source: params.source, element })
+  await request('resumeConsumer', { consumerId: consumer.id })
+  if (params.source === 'mic') onProducerPaused(info.peerId, 'mic', params.producerPaused)
+}
+
+function qualityPicker(consumerId: string) {
+  const select = document.createElement('select')
+  select.dataset.consumer = consumerId
+  for (const [label, layer] of [
+    ['auto (high)', 2],
+    ['medium', 1],
+    ['low', 0],
+  ] as const) {
+    const option = document.createElement('option')
+    option.textContent = label
+    option.value = String(layer)
+    select.append(option)
+  }
+  select.addEventListener('change', () => {
+    request('setConsumerPreferredLayers', { consumerId, spatialLayer: Number(select.value) })
+      .then(() => log(`camera quality set to ${select.selectedOptions[0]?.textContent}`))
+      .catch(showError)
+  })
+  return select
+}
+
+async function produce(source: Source, track: MediaStreamTrack, options: Partial<types.ProducerOptions> = {}) {
+  if (!sendTransport) throw new Error('not joined')
+  const producer = await sendTransport.produce({ track, appData: { source }, ...options })
+  producers.set(source, producer)
+  producer.on('trackended', () => stopProducer(source).catch(showError))
+  return producer
+}
+
+async function stopProducer(source: Source) {
+  const producer = producers.get(source)
+  if (!producer) return
+  producers.delete(source)
+  producer.close()
+  producer.track?.stop()
+  await request('closeProducer', { producerId: producer.id })
+  if (source === 'camera') {
+    tileFor(myId).camera.hidden = true
+    cameraButton.textContent = 'Camera on'
+  }
+  if (source === 'screen') {
+    tileFor(myId).screen.hidden = true
+    screenButton.textContent = 'Share screen'
+    await stopProducer('screen-audio')
+  }
+}
+
+async function startMic() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  })
+  const track = stream.getAudioTracks()[0]
+  if (!track) throw new Error('No microphone found')
+  await produce('mic', track, { codecOptions: { opusDtx: true, opusFec: true } })
+  muteButton.disabled = false
+  log(`microphone on: ${track.label}`)
+}
+
+async function startCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+  })
+  const track = stream.getVideoTracks()[0]
+  if (!track) throw new Error('No camera found')
+  await produce('camera', track, {
+    encodings: [
+      { rid: 'r0', scaleResolutionDownBy: 4, maxBitrate: 150_000, scalabilityMode: 'L1T3' },
+      { rid: 'r1', scaleResolutionDownBy: 2, maxBitrate: 500_000, scalabilityMode: 'L1T3' },
+      { rid: 'r2', scaleResolutionDownBy: 1, maxBitrate: 1_200_000, scalabilityMode: 'L1T3' },
+    ],
+    codecOptions: { videoGoogleStartBitrate: 1000 },
+  })
+  const preview = tileFor(myId).camera
+  preview.srcObject = new MediaStream([track])
+  preview.hidden = false
+  cameraButton.textContent = 'Camera off'
+  log(`camera on: ${track.label} (3 simulcast layers)`)
+}
+
+async function startScreen() {
+  const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: true })
+  const video = stream.getVideoTracks()[0]
+  if (!video) throw new Error('No screen selected')
+  video.contentHint = 'detail'
+  await produce('screen', video, { encodings: [{ maxBitrate: 2_500_000 }] })
+  const audio = stream.getAudioTracks()[0]
+  if (audio) await produce('screen-audio', audio)
+  const preview = tileFor(myId).screen
+  preview.srcObject = new MediaStream([video])
+  preview.hidden = false
+  screenButton.textContent = 'Stop sharing'
+  log(`sharing screen${audio ? ' with audio' : ''}`)
 }
 
 async function join(token: string) {
   const reply = await request<JoinReply>('join', { token })
   myId = reply.peerId
   log(`joined ${reply.roomId} as ${reply.peerId}, ${reply.peers.length} already here`)
-  addPeer(reply.peerId)
+  tileFor(myId)
   for (const peer of reply.peers) {
-    addPeer(peer.id)
-    showMuted(peer.id, peer.muted)
+    tileFor(peer.id)
+    for (const producer of peer.producers) waitingProducers.push({ peerId: peer.id, ...producer })
   }
-  showActiveSpeaker(reply.activeSpeakerId)
+  speaking.peerId = reply.activeSpeakerId
+  if (speaking.peerId) renderName(speaking.peerId)
 
   device = await Device.factory()
   await device.load({ routerRtpCapabilities: reply.routerRtpCapabilities })
@@ -265,33 +381,21 @@ async function join(token: string) {
   const recvParams = await request<types.TransportOptions>('createWebRtcTransport', { direction: 'recv' })
   recvTransport = device.createRecvTransport({ ...recvParams, iceServers, iceTransportPolicy })
   onConnect(recvTransport)
-
-  for (const peer of reply.peers) {
-    for (const producerId of peer.producerIds) waitingProducers.push({ peerId: peer.id, producerId })
-  }
-  for (const { peerId, producerId } of waitingProducers.splice(0)) {
-    consume(peerId, producerId).catch(showError)
-  }
+  for (const info of waitingProducers.splice(0)) consume(info).catch(showError)
 
   const sendParams = await request<types.TransportOptions>('createWebRtcTransport', { direction: 'send' })
-  const sendTransport = device.createSendTransport({ ...sendParams, iceServers, iceTransportPolicy })
-  onConnect(sendTransport)
-  sendTransport.on('produce', ({ kind, rtpParameters }, callback, errback) => {
-    request<{ id: string }>('produce', { transportId: sendTransport.id, kind, rtpParameters })
+  const transport = device.createSendTransport({ ...sendParams, iceServers, iceTransportPolicy })
+  sendTransport = transport
+  onConnect(transport)
+  transport.on('produce', ({ kind, rtpParameters, appData }, callback, errback) => {
+    request<{ id: string }>('produce', { transportId: transport.id, kind, source: appData.source, rtpParameters })
       .then(({ id }) => callback({ id }))
       .catch(errback)
   })
 
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-  const track = stream.getAudioTracks()[0]
-  if (!track) throw new Error('No microphone found')
-  producer = await sendTransport.produce({ track })
-  muteButton.disabled = false
-  log(`microphone on: ${track.label}`)
-}
-
-function showError(err: unknown) {
-  log(`error: ${err instanceof Error ? err.message : String(err)}`)
+  cameraButton.disabled = !device.canProduce('video')
+  screenButton.disabled = !device.canProduce('video') || !navigator.mediaDevices.getDisplayMedia
+  await startMic()
 }
 
 joinButton.addEventListener('click', () => {
@@ -313,23 +417,30 @@ joinButton.addEventListener('click', () => {
 
 leaveButton.addEventListener('click', () => location.reload())
 
-async function setMuted(muted: boolean) {
-  if (!producer) return
-  if (muted) producer.pause()
-  await request('setMuted', { muted })
-  if (!muted) producer.resume()
-  muteButton.textContent = muted ? 'Unmute' : 'Mute'
-  showMuted(myId, muted)
-  log(muted ? 'you muted' : 'you unmuted')
-}
-
-muteButton.addEventListener('click', () => {
-  muteButton.disabled = true
-  setMuted(!producer?.paused)
-    .catch(showError)
-    .finally(() => (muteButton.disabled = false))
-})
-
 restartIceButton.addEventListener('click', () => {
   for (const transport of transports) restartIce(transport).catch(showError)
 })
+
+function withButton(button: HTMLButtonElement, action: () => Promise<void>) {
+  button.addEventListener('click', () => {
+    button.disabled = true
+    action()
+      .catch(showError)
+      .finally(() => (button.disabled = false))
+  })
+}
+
+withButton(muteButton, async () => {
+  const mic = producers.get('mic')
+  if (!mic) return
+  const pause = !mic.paused
+  if (pause) mic.pause()
+  await request(pause ? 'pauseProducer' : 'resumeProducer', { producerId: mic.id })
+  if (!pause) mic.resume()
+  muteButton.textContent = pause ? 'Unmute' : 'Mute'
+  micPaused.set(myId, pause)
+  renderName(myId)
+})
+
+withButton(cameraButton, () => (producers.has('camera') ? stopProducer('camera') : startCamera()))
+withButton(screenButton, () => (producers.has('screen') ? stopProducer('screen') : startScreen()))

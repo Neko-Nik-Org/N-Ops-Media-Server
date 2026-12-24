@@ -27,6 +27,8 @@ const EnvSchema = z
     MESSAGES_PER_SECOND: z.coerce.number().int().min(1).max(1000).default(20),
     MESSAGE_BURST: z.coerce.number().int().min(1).max(1000).default(60),
     ROOM_IDLE_TIMEOUT_MS: z.coerce.number().int().min(5000).max(86_400_000).default(300_000),
+    MAX_INCOMING_BITRATE: z.coerce.number().int().min(100_000).max(50_000_000).default(5_000_000),
+    INITIAL_OUTGOING_BITRATE: z.coerce.number().int().min(100_000).max(50_000_000).default(1_000_000),
     MAIN_API_WEBHOOK_URL: z.url({ protocol: /^https?$/ }).optional(),
     MAIN_API_WEBHOOK_SECRET: z.string().min(32).optional(),
   })

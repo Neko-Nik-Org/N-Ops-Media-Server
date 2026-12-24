@@ -6,23 +6,44 @@
     <style>
       body {
         font-family: system-ui, sans-serif;
-        margin: 2rem;
+        margin: 1.5rem;
       }
       input {
         margin-right: 0.5rem;
       }
-      #peers li {
-        margin: 0.4rem 0;
+      button {
+        margin-right: 0.25rem;
       }
-      audio {
-        height: 2rem;
-        vertical-align: middle;
-        margin-left: 0.5rem;
+      #tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+        gap: 0.75rem;
+        margin: 1rem 0;
+      }
+      .tile {
+        background: #1f2328;
+        color: #fff;
+        border-radius: 8px;
+        padding: 0.5rem;
+        border: 3px solid transparent;
+      }
+      .tile.speaking {
+        border-color: #2da44e;
+      }
+      .tile video {
+        width: 100%;
+        border-radius: 6px;
+        background: #000;
+        margin-top: 0.4rem;
+      }
+      .tile select {
+        margin-top: 0.4rem;
       }
       pre {
         background: #f4f4f4;
         padding: 1rem;
-        min-height: 12rem;
+        max-height: 16rem;
+        overflow: auto;
       }
     </style>
   </head>
@@ -32,11 +53,14 @@
       <input id="token" placeholder="join token (npm run fake-api -- token <room> <user>)" size="60" />
       <button id="join">Join</button>
       <button id="leave" disabled>Leave</button>
-      <button id="restart-ice" disabled>Restart ICE</button>
-      <button id="mute" disabled>Mute</button>
     </p>
-    <h2>In the room</h2>
-    <ul id="peers"></ul>
+    <p>
+      <button id="mute" disabled>Mute</button>
+      <button id="camera" disabled>Camera on</button>
+      <button id="screen" disabled>Share screen</button>
+      <button id="restart-ice" disabled>Restart ICE</button>
+    </p>
+    <div id="tiles"></div>
     <pre id="log"></pre>
     <script type="module" src="./main.ts"></script>
   </body>

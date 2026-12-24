@@ -3,10 +3,11 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { config } from '../config/index.js'
 import { emitEvent } from '../events/main-api.js'
 import { ClientError, type ErrorCode } from './errors.js'
-import { clientRequestSchema, type ClientRequest, type ServerNotification } from './schemas.js'
+import { clientRequestSchema, type ClientRequest, type ProducerInfo, type ServerNotification } from './schemas.js'
+import { sourceKinds } from '../media/codecs.js'
 import type { Room } from '../media/room.js'
 import { verifyJoinToken } from '../auth/join-token.js'
-import { Peer } from '../media/peer.js'
+import { Peer, type ProducerData } from '../media/peer.js'
 import { getRoom } from '../media/rooms.js'
 
 let wss: WebSocketServer | null = null
@@ -156,8 +157,10 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       const transport = await room.router.createWebRtcTransport({
         webRtcServer: room.webRtcServer,
         preferUdp: true,
+        initialAvailableOutgoingBitrate: config.limits.initialOutgoingBitrate,
         appData: { direction: req.data.direction },
       })
+      if (req.data.direction === 'send') await transport.setMaxIncomingBitrate(config.limits.maxIncomingBitrate)
 
       peer.transports.set(transport.id, transport)
       send(socket, {
@@ -198,19 +201,22 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       const transport = peer.transports.get(req.data.transportId)
       if (!transport) throw new ClientError('not_found', 'transport')
       if (transport.appData.direction !== 'send') throw new ClientError('not_allowed', 'not a send transport')
-      if (peer.producers.size > 0) throw new ClientError('not_allowed', 'already producing')
+      const { kind, source } = req.data
+      if (sourceKinds[source] !== kind) throw new ClientError('invalid_request', `${source} must be ${sourceKinds[source]}`)
+      if ([...peer.producers.values()].some((p) => p.appData.source === source)) {
+        throw new ClientError('not_allowed', `already producing ${source}`)
+      }
 
-      const producer = await transport.produce({
-        kind: req.data.kind,
+      const producer = await transport.produce<ProducerData>({
+        kind,
         rtpParameters: req.data.rtpParameters as types.RtpParameters,
-        appData: { peerId: peer.id },
+        appData: { peerId: peer.id, source },
       })
       peer.producers.set(producer.id, producer)
-      await room.speakerObserver.addProducer({ producerId: producer.id })
-      notifyOthers(room, peer, { method: 'newProducer', data: { peerId: peer.id, producerId: producer.id } })
       producer.on('transportclose', () => peer.producers.delete(producer.id))
-      console.info(`producer created id:${producer.id} kind:${producer.kind}`)
+      if (source === 'mic') await room.speakerObserver.addProducer({ producerId: producer.id })
       send(socket, { id: req.id, ok: true, data: { id: producer.id } })
+      notifyOthers(room, peer, { method: 'newProducer', data: { peerId: peer.id, ...producerInfo(producer) } })
       break
     }
 
@@ -223,6 +229,8 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       const already = [...peer.consumers.values()].some((c) => c.producerId === req.data.producerId)
       if (already) throw new ClientError('not_allowed', 'already consuming this producer')
 
+      const producer = [...room.peers.values()].map((p) => p.producers.get(req.data.producerId)).find(Boolean)
+      if (!producer) throw new ClientError('not_found', 'producer')
       const rtpCapabilities = req.data.rtpCapabilities as types.RtpCapabilities
 
       if (!room.router.canConsume({ producerId: req.data.producerId, rtpCapabilities })) {
@@ -240,7 +248,14 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       send(socket, {
         id: req.id,
         ok: true,
-        data: { id: consumer.id, producerId: consumer.producerId, kind: consumer.kind, rtpParameters: consumer.rtpParameters },
+        data: {
+          id: consumer.id,
+          producerId: consumer.producerId,
+          kind: consumer.kind,
+          rtpParameters: consumer.rtpParameters,
+          source: producer.appData.source,
+          producerPaused: consumer.producerPaused,
+        },
       })
 
       break
@@ -254,17 +269,46 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       break
     }
 
-    case 'setMuted': {
-      const producer = [...peer.producers.values()][0]
-      if (!producer) {
-        throw new ClientError('not_found', 'producer')
+    case 'pauseProducer':
+    case 'resumeProducer': {
+      const producer = peer.producers.get(req.data.producerId)
+      if (!producer) throw new ClientError('not_found', 'producer')
+      const paused = req.method === 'pauseProducer'
+      if (producer.paused !== paused) {
+        if (paused) await producer.pause()
+        else await producer.resume()
+        notifyOthers(room, peer, {
+          method: 'producerPaused',
+          data: { peerId: peer.id, producerId: producer.id, source: producer.appData.source, paused },
+        })
       }
-      if (req.data.muted) {
-        await producer.pause()
-      } else {
-        await producer.resume()
-      }
-      notifyOthers(room, peer, { method: 'peerMuted', data: { peerId: peer.id, muted: req.data.muted } })
+      send(socket, { id: req.id, ok: true, data: {} })
+      break
+    }
+
+    case 'closeProducer': {
+      const producer = peer.producers.get(req.data.producerId)
+      if (!producer) throw new ClientError('not_found', 'producer')
+      producer.close()
+      peer.producers.delete(producer.id)
+      send(socket, { id: req.id, ok: true, data: {} })
+      break
+    }
+
+    case 'pauseConsumer': {
+      const consumer = peer.consumers.get(req.data.consumerId)
+      if (!consumer) throw new ClientError('not_found', 'consumer')
+      await consumer.pause()
+      send(socket, { id: req.id, ok: true, data: {} })
+      break
+    }
+
+    case 'setConsumerPreferredLayers': {
+      const consumer = peer.consumers.get(req.data.consumerId)
+      if (!consumer) throw new ClientError('not_found', 'consumer')
+      if (consumer.kind !== 'video') throw new ClientError('not_allowed', 'not a video consumer')
+      const { spatialLayer, temporalLayer } = req.data
+      await consumer.setPreferredLayers(temporalLayer === undefined ? { spatialLayer } : { spatialLayer, temporalLayer })
       send(socket, { id: req.id, ok: true, data: {} })
       break
     }
@@ -312,16 +356,16 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
       activeSpeakerId: room.activeSpeakerId,
       peers: [...room.peers.values()]
         .filter((other) => other !== peer)
-        .map((other) => ({
-          id: other.id,
-          producerIds: [...other.producers.keys()],
-          muted: [...other.producers.values()].some((p) => p.paused),
-        })),
+        .map((other) => ({ id: other.id, producers: [...other.producers.values()].map(producerInfo) })),
     },
   })
 
   notifyOthers(room, peer, { method: 'peerJoined', data: { peerId: peer.id } })
   emitEvent({ type: 'peer.joined', data: { roomId: room.id, userId: peer.id } })
+}
+
+function producerInfo(producer: types.Producer<ProducerData>): ProducerInfo {
+  return { producerId: producer.id, kind: producer.kind, source: producer.appData.source, paused: producer.paused }
 }
 
 function notifyOthers(room: Room, except: Peer, notification: ServerNotification) {

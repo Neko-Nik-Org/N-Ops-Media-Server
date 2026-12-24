@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { sourceKinds, type MediaSource } from '../media/codecs.js'
+
+const sourceSchema = z.enum(Object.keys(sourceKinds) as [MediaSource, ...MediaSource[]])
 const dtlsParametersSchema = z.object({
   role: z.enum(['auto', 'client', 'server']).optional(),
   fingerprints: z
@@ -27,7 +30,8 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
     method: z.literal('produce'),
     data: z.object({
       transportId: z.string(),
-      kind: z.literal('audio'),
+      kind: z.enum(['audio', 'video']),
+      source: sourceSchema,
       rtpParameters: z.looseObject({}),
     }),
   }),
@@ -59,17 +63,43 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
   }),
   z.object({
     id: z.number().int().positive(),
-    method: z.literal('setMuted'),
-    data: z.object({ muted: z.boolean() }),
+    method: z.literal('pauseProducer'),
+    data: z.object({ producerId: z.string() }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('resumeProducer'),
+    data: z.object({ producerId: z.string() }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('closeProducer'),
+    data: z.object({ producerId: z.string() }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('pauseConsumer'),
+    data: z.object({ consumerId: z.string() }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('setConsumerPreferredLayers'),
+    data: z.object({
+      consumerId: z.string(),
+      spatialLayer: z.number().int().min(0).max(2),
+      temporalLayer: z.number().int().min(0).max(2).optional(),
+    }),
   }),
 ])
 
 export type ClientRequest = z.infer<typeof clientRequestSchema>
 
+export type ProducerInfo = { producerId: string; kind: 'audio' | 'video'; source: MediaSource; paused: boolean }
+
 export type ServerNotification =
   | { method: 'peerJoined'; data: { peerId: string } }
   | { method: 'peerLeft'; data: { peerId: string } }
-  | { method: 'newProducer'; data: { peerId: string; producerId: string } }
+  | { method: 'newProducer'; data: ProducerInfo & { peerId: string } }
+  | { method: 'producerPaused'; data: { peerId: string; producerId: string; source: MediaSource; paused: boolean } }
   | { method: 'consumerClosed'; data: { consumerId: string } }
-  | { method: 'peerMuted'; data: { peerId: string; muted: boolean } }
   | { method: 'activeSpeaker'; data: { peerId: string } }
