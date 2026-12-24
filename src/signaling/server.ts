@@ -1,6 +1,7 @@
 import type { types } from 'mediasoup'
 import { WebSocket, WebSocketServer } from 'ws'
 import { config } from '../config/index.js'
+import { emitEvent } from '../events/main-api.js'
 import { ClientError, type ErrorCode } from './errors.js'
 import { clientRequestSchema, type ClientRequest, type ServerNotification } from './schemas.js'
 import type { Room } from '../media/room.js'
@@ -126,6 +127,7 @@ export async function startSignalingServer(): Promise<void> {
       peer.close()
       room.removePeer(peer)
       notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
+      emitEvent({ type: 'peer.left', data: { roomId: room.id, userId: peer.id } })
     })
     socket.on('error', (err) => {
       console.error('Signaling socket error:', err.message)
@@ -319,6 +321,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   })
 
   notifyOthers(room, peer, { method: 'peerJoined', data: { peerId: peer.id } })
+  emitEvent({ type: 'peer.joined', data: { roomId: room.id, userId: peer.id } })
 }
 
 function notifyOthers(room: Room, except: Peer, notification: ServerNotification) {

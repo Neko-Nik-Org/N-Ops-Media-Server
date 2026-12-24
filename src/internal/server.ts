@@ -39,7 +39,7 @@ export async function startInternalServer() {
     const room = getRoom(parsed.data.roomId)
     if (!room) return reply.code(404).send({ error: 'Room not found' })
 
-    removeRoom(room)
+    removeRoom(room, 'api')
     return reply.code(204).send()
   })
 

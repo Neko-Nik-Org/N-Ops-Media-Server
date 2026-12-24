@@ -1,4 +1,5 @@
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { SignJWT, exportPKCS8, exportSPKI, generateKeyPair, importPKCS8 } from 'jose'
 
@@ -29,9 +30,49 @@ const usage = `usage: npm run fake-api -- <command>
   kick <roomId> <peerId>        remove one peer
   keygen                        create the dev Ed25519 key pair in ${keyDir}/
   token <roomId> <userId> [ttl] sign a join token (ttl in seconds, default 60), plus TURN credentials if configured
-  turn <userId>                 print TURN credentials (needs TURN_URLS and TURN_SHARED_SECRET)`
+  turn <userId>                 print TURN credentials (needs TURN_URLS and TURN_SHARED_SECRET)
+  events [port] [failFirst]     receive SFU webhook events (default port 4490), optionally answer 503 to the first N`
 
 const [command, roomId, peerId, ttl] = process.argv.slice(2)
+
+if (command === 'events') {
+  const webhookSecret = process.env.MAIN_API_WEBHOOK_SECRET
+  if (!webhookSecret) {
+    console.error('MAIN_API_WEBHOOK_SECRET must be set in .env')
+    process.exit(1)
+  }
+  const listenPort = Number(roomId) || 4490
+  let failuresLeft = Number(peerId) || 0
+  const seen = new Set<string>()
+  createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => chunks.push(chunk))
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8')
+      const timestamp = String(req.headers['x-nops-timestamp'] ?? '')
+      const given = Buffer.from(String(req.headers['x-nops-signature'] ?? ''))
+      const expected = Buffer.from(`v1=${createHmac('sha256', webhookSecret).update(`${timestamp}.${body}`).digest('hex')}`)
+      const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300
+      if (given.length !== expected.length || !timingSafeEqual(given, expected) || !fresh) {
+        console.log('REJECTED: bad signature or stale timestamp')
+        res.writeHead(401).end()
+        return
+      }
+      if (failuresLeft > 0) {
+        failuresLeft--
+        console.log('(answering 503 on purpose)')
+        res.writeHead(503).end()
+        return
+      }
+      const event = JSON.parse(body) as { id: string; type: string; ts: string; data: unknown }
+      const duplicate = seen.has(event.id) ? '  (duplicate, ignored)' : ''
+      seen.add(event.id)
+      console.log(`${event.ts}  ${event.type.padEnd(12)} ${JSON.stringify(event.data)}${duplicate}`)
+      res.writeHead(204).end()
+    })
+  }).listen(listenPort, '127.0.0.1', () => console.log(`listening for SFU events on http://127.0.0.1:${listenPort}/events`))
+  await new Promise(() => {})
+}
 
 if (command === 'keygen') {
   const { privateKey, publicKey } = await generateKeyPair('EdDSA', { extractable: true })

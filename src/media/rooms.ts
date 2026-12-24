@@ -1,8 +1,12 @@
 import { Room } from './room.js'
+import { EventEmitter } from 'node:events'
 import { pickWorker } from './workers.js'
 import { mediaCodecs } from './codecs.js'
 
+export type RoomCloseReason = 'api' | 'idle' | 'worker_died' | 'shutdown'
+
 const rooms = new Map<string, Room>()
+export const roomEvents = new EventEmitter<{ closed: [room: Room, reason: RoomCloseReason] }>()
 const creating = new Map<string, Promise<Room>>()
 
 export async function getOrCreateRoom(roomId: string) {
@@ -20,8 +24,9 @@ export async function getOrCreateRoom(roomId: string) {
         const room = new Room(roomId, router, speakerObserver, worker.appData.webRtcServer)
         rooms.set(roomId, room)
         router.on('workerclose', () => {
-          console.warn(`room ${roomId} closed: its worker went away`)
-          removeRoom(room)
+          if (!worker.died) return removeRoom(room, 'shutdown')
+          if (rooms.get(roomId) === room) console.warn(`room ${roomId} closed: its worker died`)
+          removeRoom(room, 'worker_died')
         })
         return room
       })
@@ -31,10 +36,15 @@ export async function getOrCreateRoom(roomId: string) {
   return pending
 }
 
-export function removeRoom(room: Room) {
+export function removeRoom(room: Room, reason: RoomCloseReason) {
   if (rooms.get(room.id) !== room) return
   rooms.delete(room.id)
   room.close()
+  roomEvents.emit('closed', room, reason)
+}
+
+export function closeAllRooms(reason: RoomCloseReason) {
+  for (const room of [...rooms.values()]) removeRoom(room, reason)
 }
 
 export function listRooms(): Room[] {
@@ -53,7 +63,7 @@ export function startIdleRoomSweeper(idleMs: number) {
         if (room.emptySince === null) continue
         if (now - room.emptySince >= idleMs) {
           console.info(`closing idle room ${room.id}`)
-          removeRoom(room)
+          removeRoom(room, 'idle')
         }
       }
     },
