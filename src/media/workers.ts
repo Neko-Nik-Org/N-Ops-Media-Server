@@ -4,31 +4,59 @@ import { config } from '../config/index.js'
 
 export type WorkerData = { webRtcServer: types.WebRtcServer }
 
-export async function createWorkers(): Promise<types.Worker<WorkerData>[]> {
-  const workers: types.Worker<WorkerData>[] = []
+const workers: types.Worker<WorkerData>[] = []
+let nextWorker = 0
+let stopping = false
 
-  for (let i = 0; i < config.mediasoup.numWorkers; i++) {
-    const worker = await mediasoup.createWorker<WorkerData>({ logLevel: config.mediasoup.logLevel })
-
-    const listen = { ip: config.rtc.listenIp, announcedAddress: config.rtc.announcedAddress, port: config.rtc.port + i }
+async function startWorker(slot: number) {
+  const worker = await mediasoup.createWorker<WorkerData>({ logLevel: config.mediasoup.logLevel })
+  const listen = { ip: config.rtc.listenIp, announcedAddress: config.rtc.announcedAddress, port: config.rtc.port + slot }
+  try {
     worker.appData.webRtcServer = await worker.createWebRtcServer({
       listenInfos: [
         { protocol: 'udp', ...listen },
         { protocol: 'tcp', ...listen },
       ],
     })
-
-    worker.on('died', (error) => {
-      console.error(`Mediasoup worker died - pid:${worker.pid} `, error)
-      process.exit(1)
-    })
-
-    workers.push(worker)
+  } catch (err) {
+    worker.close()
+    throw err
   }
 
-  return workers
+  worker.on('died', (error) => {
+    console.error(`mediasoup worker died slot:${slot} pid:${worker.pid}`, error)
+    if (!stopping) replaceWorker(slot)
+  })
+
+  workers[slot] = worker
+  return worker
 }
 
-export function closeWorkers(workers: types.Worker[]) {
-  workers.forEach((worker) => worker.close())
+function replaceWorker(slot: number) {
+  startWorker(slot)
+    .then((worker) => console.info(`replacement worker started slot:${slot} pid:${worker.pid}`))
+    .catch((err: unknown) => {
+      console.error(`replacing worker slot:${slot} failed, retrying in 5s`, err)
+      setTimeout(() => {
+        if (!stopping) replaceWorker(slot)
+      }, 5000).unref()
+    })
+}
+
+export async function createWorkers() {
+  for (let slot = 0; slot < config.mediasoup.numWorkers; slot++) await startWorker(slot)
+  return workers.length
+}
+
+export function pickWorker(): types.Worker<WorkerData> {
+  for (let tries = 0; tries < workers.length; tries++) {
+    const worker = workers[nextWorker++ % workers.length]
+    if (worker && !worker.closed) return worker
+  }
+  throw new Error('No live mediasoup worker')
+}
+
+export function closeWorkers() {
+  stopping = true
+  for (const worker of workers) worker.close()
 }

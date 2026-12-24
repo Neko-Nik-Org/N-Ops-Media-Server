@@ -12,17 +12,19 @@ Code is owned by `root`; `.env` and the public key are `root:nops-media 640`.
 
 ## Ports
 
-| Port                          | Proto           | Open to                          | Used by                                   |
-| ----------------------------- | --------------- | -------------------------------- | ----------------------------------------- |
-| 443                           | TCP             | internet                         | Caddy: HTTPS page + WSS signaling         |
-| `RTC_MIN_PORT`-`RTC_MAX_PORT` | UDP **and** TCP | internet                         | mediasoup media (UDP first, TCP fallback) |
-| `WS_PORT`                     | TCP             | localhost only                   | signaling, behind Caddy                   |
-| `INTERNAL_PORT`               | TCP             | localhost / private network only | internal API for the Main API             |
-| 3478                          | UDP + TCP       | internet                         | coturn STUN/TURN                          |
-| 5349                          | TCP             | internet                         | coturn TURN over TLS                      |
-| coturn relay range            | UDP + TCP       | internet                         | coturn relayed media                      |
+| Port                                       | Proto           | Open to                          | Used by                                                           |
+| ------------------------------------------ | --------------- | -------------------------------- | ----------------------------------------------------------------- |
+| 443                                        | TCP             | internet                         | Caddy: HTTPS page + WSS signaling                                 |
+| `RTC_PORT` .. `RTC_PORT + NUM_WORKERS - 1` | UDP **and** TCP | internet                         | mediasoup media, one port per worker shared by all its transports |
+| `WS_PORT`                                  | TCP             | localhost only                   | signaling, behind Caddy                                           |
+| `INTERNAL_PORT`                            | TCP             | localhost / private network only | internal API for the Main API                                     |
+| 3478                                       | UDP + TCP       | internet                         | coturn STUN/TURN                                                  |
+| 5349                                       | TCP             | internet                         | coturn TURN over TLS                                              |
+| coturn relay range                         | UDP + TCP       | internet                         | coturn relayed media                                              |
 
-Media never goes through Caddy. Each peer uses 2 transports, so a range of 100 ports fits about 50 peers per server.
+Media never goes through Caddy. Each worker owns one `WebRtcServer`, so the number of peers is limited by CPU, not by ports.
+
+If a worker crashes, only the rooms on that worker close (their clients get close code 4001 and can rejoin) and a replacement worker starts on the same port.
 
 ## Server `.env`
 
@@ -30,8 +32,7 @@ Media never goes through Caddy. Each peer uses 2 transports, so a range of 100 p
 WS_HOST=127.0.0.1
 WS_PORT=3000
 RTC_LISTEN_IP=<public IP, or private IP + RTC_ANNOUNCED_ADDRESS=<public IP>>
-RTC_MIN_PORT=40000
-RTC_MAX_PORT=40100
+RTC_PORT=40000
 INTERNAL_HOST=127.0.0.1
 INTERNAL_PORT=4480
 INTERNAL_API_SECRET=<openssl rand -hex 32, generated on the server>
