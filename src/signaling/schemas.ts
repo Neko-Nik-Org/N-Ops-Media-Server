@@ -63,6 +63,21 @@ export const clientRequestSchema = z.discriminatedUnion('method', [
   }),
   z.object({
     id: z.number().int().positive(),
+    method: z.literal('kickPeer'),
+    data: z.object({ peerId: z.string() }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('mutePeer'),
+    data: z.object({ peerId: z.string(), source: sourceSchema.default('mic') }),
+  }),
+  z.object({
+    id: z.number().int().positive(),
+    method: z.literal('endMeeting'),
+    data: z.object({}).optional(),
+  }),
+  z.object({
+    id: z.number().int().positive(),
     method: z.literal('chatMessage'),
     data: z.object({ text: z.string().trim().min(1).max(2000) }),
   }),
@@ -101,8 +116,11 @@ export type ClientRequest = z.infer<typeof clientRequestSchema>
 
 export type ProducerInfo = { producerId: string; kind: 'audio' | 'video'; source: MediaSource; paused: boolean }
 
+export type PeerInfo = { peerId: string; name: string; role: 'host' | 'participant' }
+
 export type ServerNotification =
-  | { method: 'peerJoined'; data: { peerId: string } }
+  | { method: 'peerJoined'; data: PeerInfo }
+  | { method: 'mutedByHost'; data: { producerId: string; source: MediaSource; by: string } }
   | { method: 'peerLeft'; data: { peerId: string } }
   | { method: 'newProducer'; data: ProducerInfo & { peerId: string } }
   | { method: 'producerPaused'; data: { peerId: string; producerId: string; source: MediaSource; paused: boolean } }

@@ -29,11 +29,12 @@ const usage = `usage: npm run fake-api -- <command>
   close <roomId>                close a room, everyone is removed
   kick <roomId> <peerId>        remove one peer
   keygen                        create the dev Ed25519 key pair in ${keyDir}/
-  token <roomId> <userId> [ttl] sign a join token (ttl in seconds, default 60), plus TURN credentials if configured
+  token <roomId> <userId> [ttl] [role] [name]
+                                sign a join token (ttl in seconds, default 60; role host or participant), plus TURN credentials if configured
   turn <userId>                 print TURN credentials (needs TURN_URLS and TURN_SHARED_SECRET)
   events [port] [failFirst]     receive SFU webhook events (default port 4490), optionally answer 503 to the first N`
 
-const [command, roomId, peerId, ttl] = process.argv.slice(2)
+const [command, roomId, peerId, ttl, role, displayName] = process.argv.slice(2)
 
 if (command === 'events') {
   const webhookSecret = process.env.MAIN_API_WEBHOOK_SECRET
@@ -93,7 +94,7 @@ if (command === 'token') {
     console.error(`cannot read ${privateKeyPath} (run: npm run fake-api -- keygen)`)
     process.exit(1)
   })
-  const token = await new SignJWT({ room: roomId })
+  const token = await new SignJWT({ room: roomId, role: role || 'participant', ...(displayName ? { name: displayName } : {}) })
     .setProtectedHeader({ alg: 'EdDSA' })
     .setSubject(userId)
     .setIssuer('nops-main-api')

@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { pickWorker } from './workers.js'
 import { mediaCodecs } from './codecs.js'
 
-export type RoomCloseReason = 'api' | 'idle' | 'worker_died' | 'shutdown'
+export type RoomCloseReason = 'api' | 'host' | 'idle' | 'worker_died' | 'shutdown'
 
 const rooms = new Map<string, Room>()
 export const roomEvents = new EventEmitter<{ closed: [room: Room, reason: RoomCloseReason] }>()
@@ -39,7 +39,7 @@ export async function getOrCreateRoom(roomId: string) {
 export function removeRoom(room: Room, reason: RoomCloseReason) {
   if (rooms.get(room.id) !== room) return
   rooms.delete(room.id)
-  room.close()
+  room.close(reason === 'worker_died' ? 'server_error' : 'room_closed')
   roomEvents.emit('closed', room, reason)
 }
 

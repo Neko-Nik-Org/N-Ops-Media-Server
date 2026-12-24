@@ -10,7 +10,15 @@ import { WebSocket } from 'ws'
 
 export type ReceivedEvent = { id: string; type: string; ts: string; data: Record<string, unknown> }
 
-type TokenOptions = { ttl?: string; issuer?: string; audience?: string; jti?: string; key?: CryptoKey }
+type TokenOptions = {
+  ttl?: string
+  issuer?: string
+  audience?: string
+  jti?: string
+  key?: CryptoKey
+  role?: 'host' | 'participant'
+  name?: string
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -169,6 +177,7 @@ async function startSfuOnce(extraEnv: Record<string, string>) {
     internalSecret,
     events,
     output: () => output,
+    pid: child.pid,
 
     async api(method: string, path: string, body?: unknown, secret = internalSecret) {
       const res = await fetch(`${internalUrl}${path}`, {
@@ -184,7 +193,11 @@ async function startSfuOnce(extraEnv: Record<string, string>) {
     },
 
     token(roomId: string, userId: string, options: TokenOptions = {}) {
-      return new SignJWT({ room: roomId })
+      return new SignJWT({
+        room: roomId,
+        ...(options.role ? { role: options.role } : {}),
+        ...(options.name ? { name: options.name } : {}),
+      })
         .setProtectedHeader({ alg: 'EdDSA' })
         .setSubject(userId)
         .setIssuer(options.issuer ?? 'nops-main-api')
@@ -199,9 +212,9 @@ async function startSfuOnce(extraEnv: Record<string, string>) {
       return TestClient.connect(`ws://127.0.0.1:${wsPort}`)
     },
 
-    async join(roomId: string, userId: string) {
+    async join(roomId: string, userId: string, options: TokenOptions = {}) {
       const client = await TestClient.connect(`ws://127.0.0.1:${wsPort}`)
-      const reply = await client.request('join', { token: await this.token(roomId, userId) })
+      const reply = await client.request('join', { token: await this.token(roomId, userId, options) })
       if (!reply.ok) throw new Error(`join failed: ${reply.error}`)
       return client
     },

@@ -44,7 +44,7 @@ describe('internal API', () => {
     await sfu.api('POST', '/internal/rooms', { roomId: 'close-room' })
     const bob = await sfu.join('close-room', 'bob')
     expect((await sfu.api('DELETE', '/internal/rooms/close-room')).status).toBe(204)
-    expect(await bob.closed).toBe(4001)
+    expect(await bob.closed).toBe(4005)
     expect((await sfu.api('DELETE', '/internal/rooms/close-room')).status).toBe(404)
   })
 })

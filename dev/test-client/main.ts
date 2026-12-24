@@ -1,10 +1,13 @@
 import { Device, type types } from 'mediasoup-client'
 
 type Source = 'mic' | 'camera' | 'screen' | 'screen-audio'
+type Role = 'host' | 'participant'
+type PeerInfo = { peerId: string; name: string; role: Role }
 type ProducerInfo = { producerId: string; kind: 'audio' | 'video'; source: Source; paused: boolean }
 type Response = { id: number | null; ok: true; data: unknown } | { id: number | null; ok: false; error: string }
 type Notification =
-  | { method: 'peerJoined'; data: { peerId: string } }
+  | { method: 'peerJoined'; data: PeerInfo }
+  | { method: 'mutedByHost'; data: { producerId: string; source: Source; by: string } }
   | { method: 'peerLeft'; data: { peerId: string } }
   | { method: 'newProducer'; data: ProducerInfo & { peerId: string } }
   | { method: 'producerPaused'; data: { peerId: string; producerId: string; source: Source; paused: boolean } }
@@ -13,10 +16,12 @@ type Notification =
   | { method: 'chatMessage'; data: { id: string; peerId: string; text: string; ts: string } }
 type JoinReply = {
   peerId: string
+  name: string
+  role: Role
   roomId: string
   routerRtpCapabilities: types.RtpCapabilities
   activeSpeakerId: string | null
-  peers: { id: string; producers: ProducerInfo[] }[]
+  peers: { id: string; name: string; role: Role; producers: ProducerInfo[] }[]
 }
 type ConsumeReply = types.ConsumerOptions & { source: Source; producerPaused: boolean }
 
@@ -36,6 +41,8 @@ const restartIceButton = $<HTMLButtonElement>('#restart-ice')
 const muteButton = $<HTMLButtonElement>('#mute')
 const cameraButton = $<HTMLButtonElement>('#camera')
 const screenButton = $<HTMLButtonElement>('#screen')
+const endButton = $<HTMLButtonElement>('#end')
+const banner = $<HTMLDivElement>('#banner')
 const tokenInput = $<HTMLInputElement>('#token')
 const tilesBox = $<HTMLDivElement>('#tiles')
 const logBox = $<HTMLPreElement>('#log')
@@ -68,16 +75,9 @@ function connect(): Promise<void> {
       resolve()
     })
     socket.addEventListener('close', (event) => {
-      const reasons: Record<number, string> = {
-        4001: 'removed from the room by the server',
-        4002: 'join timeout',
-        4003: 'rate limited',
-      }
-      log(reasons[event.code] ?? `socket closed (code ${event.code})`)
-      for (const control of [muteButton, cameraButton, screenButton, restartIceButton, chatText, chatSend])
-        control.disabled = true
       for (const waiting of pending.values()) waiting.reject(new Error('socket closed'))
       pending.clear()
+      endCall(closeReasons[event.code] ?? `Disconnected (code ${event.code})`)
       reject(new Error('cannot connect'))
     })
     socket.addEventListener('message', (event) => {
@@ -93,6 +93,39 @@ function connect(): Promise<void> {
   })
 }
 
+const closeReasons: Record<number, string> = {
+  1001: 'The server is restarting. Rejoin with a new link.',
+  4001: 'You were removed from the meeting.',
+  4002: 'Join took too long. Rejoin with a new link.',
+  4003: 'Disconnected for sending too many messages.',
+  4005: 'The meeting has ended.',
+  4006: 'Server problem. Rejoin with a new link.',
+}
+
+function endCall(message: string) {
+  for (const producer of producers.values()) {
+    producer.close()
+    producer.track?.stop()
+  }
+  producers.clear()
+  for (const { consumer } of consumers.values()) consumer.close()
+  consumers.clear()
+  for (const transport of transports) transport.close()
+  transports.length = 0
+  sendTransport = null
+  recvTransport = null
+  tilesBox.replaceChildren()
+  tiles.clear()
+  peerInfos.clear()
+  for (const control of [muteButton, cameraButton, screenButton, restartIceButton, chatText, chatSend]) control.disabled = true
+  endButton.hidden = true
+  leaveButton.textContent = 'Start over'
+  leaveButton.disabled = false
+  banner.textContent = message
+  banner.hidden = false
+  log(message)
+}
+
 function request<T = unknown>(method: string, data?: unknown): Promise<T> {
   if (!ws) return Promise.reject(new Error('not connected'))
   const id = nextId++
@@ -103,6 +136,8 @@ function request<T = unknown>(method: string, data?: unknown): Promise<T> {
 }
 
 let myId = ''
+let myRole: Role = 'participant'
+const peerInfos = new Map<string, PeerInfo>()
 let device: Device | null = null
 let sendTransport: types.Transport | null = null
 let recvTransport: types.Transport | null = null
@@ -118,6 +153,7 @@ type Tile = {
   camera: HTMLVideoElement
   screen: HTMLVideoElement
   media: HTMLDivElement
+  controls: HTMLDivElement
 }
 const tiles = new Map<string, Tile>()
 
@@ -138,9 +174,10 @@ function tileFor(peerId: string): Tile {
   }
   screen.className = 'screen'
   const media = document.createElement('div')
-  root.append(name, camera, screen, media)
+  const controls = document.createElement('div')
+  root.append(name, camera, screen, media, controls)
   tilesBox.append(root)
-  const tile = { root, name, camera, screen, media }
+  const tile = { root, name, camera, screen, media, controls }
   tiles.set(peerId, tile)
   renderName(peerId)
   return tile
@@ -152,13 +189,36 @@ const micPaused = new Map<string, boolean>()
 function renderName(peerId: string) {
   const tile = tiles.get(peerId)
   if (!tile) return
+  const info = peerInfos.get(peerId)
   const you = peerId === myId ? ' (you)' : ''
+  const host = info?.role === 'host' ? ' ⭐' : ''
   const mic = micPaused.get(peerId) ? ' 🔇' : ''
-  tile.name.textContent = `${speaking.peerId === peerId ? '🟢 ' : ''}${peerId}${you}${mic}`
+  tile.name.textContent = `${speaking.peerId === peerId ? '🟢 ' : ''}${info?.name ?? peerId}${host}${you}${mic}`
   tile.root.classList.toggle('speaking', speaking.peerId === peerId)
 }
 
+function addPeer(info: PeerInfo) {
+  peerInfos.set(info.peerId, info)
+  const tile = tileFor(info.peerId)
+  renderName(info.peerId)
+  if (myRole !== 'host' || info.peerId === myId || tile.controls.childElementCount > 0) return
+  for (const [label, method] of [
+    ['Mute', 'mutePeer'],
+    ['Kick', 'kickPeer'],
+  ] as const) {
+    const button = document.createElement('button')
+    button.textContent = label
+    button.addEventListener('click', () => {
+      request(method, { peerId: info.peerId })
+        .then(() => log(`${label.toLowerCase()}: ${info.name}`))
+        .catch(showError)
+    })
+    tile.controls.append(button)
+  }
+}
+
 function removePeer(peerId: string) {
+  peerInfos.delete(peerId)
   for (const [consumerId, entry] of consumers) if (entry.peerId === peerId) closeConsumer(consumerId)
   tiles.get(peerId)?.root.remove()
   tiles.delete(peerId)
@@ -181,9 +241,19 @@ function closeConsumer(consumerId: string) {
 function handleNotification(msg: Notification) {
   switch (msg.method) {
     case 'peerJoined':
-      log(`${msg.data.peerId} joined`)
-      tileFor(msg.data.peerId)
+      log(`${msg.data.name} joined`)
+      addPeer(msg.data)
       break
+    case 'mutedByHost': {
+      producers.get(msg.data.source)?.pause()
+      if (msg.data.source === 'mic') {
+        muteButton.textContent = 'Unmute'
+        micPaused.set(myId, true)
+        renderName(myId)
+      }
+      log(`${peerInfos.get(msg.data.by)?.name ?? msg.data.by} muted your ${msg.data.source}`)
+      break
+    }
     case 'peerLeft':
       log(`${msg.data.peerId} left`)
       removePeer(msg.data.peerId)
@@ -252,7 +322,7 @@ function onConnect(transport: types.Transport) {
 }
 
 async function restartIce(transport: types.Transport) {
-  if (transport.closed || restarting.has(transport.id)) return
+  if (transport.closed || restarting.has(transport.id) || ws?.readyState !== WebSocket.OPEN) return
   restarting.add(transport.id)
   try {
     log(`${transport.direction} ice restart`)
@@ -388,10 +458,12 @@ async function startScreen() {
 async function join(token: string) {
   const reply = await request<JoinReply>('join', { token })
   myId = reply.peerId
-  log(`joined ${reply.roomId} as ${reply.peerId}, ${reply.peers.length} already here`)
-  tileFor(myId)
+  myRole = reply.role
+  log(`joined ${reply.roomId} as ${reply.name} (${reply.role}), ${reply.peers.length} already here`)
+  addPeer({ peerId: myId, name: reply.name, role: reply.role })
+  endButton.hidden = myRole !== 'host'
   for (const peer of reply.peers) {
-    tileFor(peer.id)
+    addPeer({ peerId: peer.id, name: peer.name, role: peer.role })
     for (const producer of peer.producers) waitingProducers.push({ peerId: peer.id, ...producer })
   }
   speaking.peerId = reply.activeSpeakerId
@@ -484,4 +556,9 @@ chatForm.addEventListener('submit', (event) => {
       chatSend.disabled = false
       chatText.focus()
     })
+})
+
+endButton.addEventListener('click', () => {
+  if (!confirm('End the meeting for everyone?')) return
+  request('endMeeting').catch(showError)
 })

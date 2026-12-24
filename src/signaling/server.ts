@@ -5,12 +5,12 @@ import { config } from '../config/index.js'
 import { emitEvent } from '../events/main-api.js'
 import { ClientError, type ErrorCode } from './errors.js'
 import { RateLimiter } from './rate-limiter.js'
-import { clientRequestSchema, type ClientRequest, type ProducerInfo, type ServerNotification } from './schemas.js'
+import { clientRequestSchema, type ClientRequest, type PeerInfo, type ProducerInfo, type ServerNotification } from './schemas.js'
 import { sourceKinds } from '../media/codecs.js'
 import type { Room } from '../media/room.js'
 import { verifyJoinToken } from '../auth/join-token.js'
 import { Peer, type ProducerData } from '../media/peer.js'
-import { getRoom } from '../media/rooms.js'
+import { getRoom, removeRoom } from '../media/rooms.js'
 
 let wss: WebSocketServer | null = null
 const connections = new Map<Peer, Connection>()
@@ -114,7 +114,7 @@ export async function startSignalingServer(): Promise<void> {
     })
     socket.on('close', () => {
       clearTimeout(joinTimer)
-      conn.peer?.close()
+      conn.peer?.close('left')
     })
     socket.on('error', (err) => {
       console.error('Signaling socket error:', err.message)
@@ -261,6 +261,45 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       break
     }
 
+    case 'kickPeer': {
+      requireHost(peer)
+      const target = room.peers.get(req.data.peerId)
+      if (!target) throw new ClientError('not_found', 'peer')
+      if (target === peer) throw new ClientError('not_allowed', 'cannot kick yourself')
+      console.info(`host ${peer.id} kicked ${target.id} from ${room.id}`)
+      target.close('kicked')
+      send(socket, { id: req.id, ok: true, data: {} })
+      break
+    }
+
+    case 'mutePeer': {
+      requireHost(peer)
+      const target = room.peers.get(req.data.peerId)
+      if (!target) throw new ClientError('not_found', 'peer')
+      const producer = [...target.producers.values()].find((p) => p.appData.source === req.data.source)
+      if (!producer) throw new ClientError('not_found', 'producer')
+      if (!producer.paused) {
+        await producer.pause()
+        const { source } = producer.appData
+        notifyOthers(room, target, {
+          method: 'producerPaused',
+          data: { peerId: target.id, producerId: producer.id, source, paused: true },
+        })
+        const targetConn = connections.get(target)
+        if (targetConn) send(targetConn.socket, { method: 'mutedByHost', data: { producerId: producer.id, source, by: peer.id } })
+      }
+      send(socket, { id: req.id, ok: true, data: {} })
+      break
+    }
+
+    case 'endMeeting': {
+      requireHost(peer)
+      console.info(`host ${peer.id} ended ${room.id}`)
+      send(socket, { id: req.id, ok: true, data: {} })
+      removeRoom(room, 'host')
+      break
+    }
+
     case 'chatMessage': {
       if (!conn.chat.take()) throw new ClientError('rate_limited', 'chat')
       const message = { id: randomUUID(), peerId: peer.id, text: req.data.text, ts: new Date().toISOString() }
@@ -322,7 +361,12 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
 
 async function join(conn: Connection, req: Extract<ClientRequest, { method: 'join' }>) {
   if (conn.peer) throw new ClientError('already_joined')
-  const { sub: userId, room: roomId } = await verifyJoinToken(req.data.token).catch((err: unknown) => {
+  const {
+    sub: userId,
+    room: roomId,
+    role,
+    name,
+  } = await verifyJoinToken(req.data.token).catch((err: unknown) => {
     throw new ClientError('unauthorized', tokenErrorReason(err))
   })
 
@@ -332,18 +376,20 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   if (room.peers.has(userId)) throw new ClientError('duplicate_user')
   if (room.peers.size >= config.limits.maxPeersPerRoom) throw new ClientError('room_full')
 
-  const peer = new Peer(userId)
+  const peer = new Peer(userId, role, name ?? userId)
   room.addPeer(peer)
   watchRoom(room)
   conn.room = room
   conn.peer = peer
   connections.set(peer, conn)
-  peer.once('close', () => {
+  peer.once('close', (reason) => {
     connections.delete(peer)
     room.removePeer(peer)
     notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
     emitEvent({ type: 'peer.left', data: { roomId: room.id, userId: peer.id } })
-    conn.socket.close(4001, 'Removed')
+    if (reason === 'kicked') conn.socket.close(4001, 'Removed')
+    if (reason === 'room_closed') conn.socket.close(4005, 'Meeting ended')
+    if (reason === 'server_error') conn.socket.close(4006, 'Server error, rejoin')
   })
 
   send(conn.socket, {
@@ -351,17 +397,32 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
     ok: true,
     data: {
       peerId: peer.id,
+      name: peer.name,
+      role: peer.role,
       roomId: room.id,
       routerRtpCapabilities: room.router.rtpCapabilities,
       activeSpeakerId: room.activeSpeakerId,
       peers: [...room.peers.values()]
         .filter((other) => other !== peer)
-        .map((other) => ({ id: other.id, producers: [...other.producers.values()].map(producerInfo) })),
+        .map((other) => ({
+          id: other.id,
+          name: other.name,
+          role: other.role,
+          producers: [...other.producers.values()].map(producerInfo),
+        })),
     },
   })
 
-  notifyOthers(room, peer, { method: 'peerJoined', data: { peerId: peer.id } })
+  notifyOthers(room, peer, { method: 'peerJoined', data: peerInfo(peer) })
   emitEvent({ type: 'peer.joined', data: { roomId: room.id, userId: peer.id } })
+}
+
+function peerInfo(peer: Peer): PeerInfo {
+  return { peerId: peer.id, name: peer.name, role: peer.role }
+}
+
+function requireHost(peer: Peer) {
+  if (peer.role !== 'host') throw new ClientError('not_allowed', 'host only')
 }
 
 function producerInfo(producer: types.Producer<ProducerData>): ProducerInfo {

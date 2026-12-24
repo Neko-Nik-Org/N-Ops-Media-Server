@@ -50,7 +50,7 @@ export async function startInternalServer() {
     const peer = getRoom(parsed.data.roomId)?.peers.get(parsed.data.peerId)
     if (!peer) return reply.code(404).send({ error: 'Peer not found' })
 
-    peer.close()
+    peer.close('kicked')
     return reply.code(204).send()
   })
 

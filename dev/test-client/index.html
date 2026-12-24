@@ -36,8 +36,19 @@
         background: #000;
         margin-top: 0.4rem;
       }
+      .tile button {
+        margin-top: 0.4rem;
+      }
       .tile select {
         margin-top: 0.4rem;
+      }
+      #banner {
+        background: #fff8c5;
+        border: 1px solid #d4a72c;
+        border-radius: 8px;
+        padding: 0.75rem 1rem;
+        margin: 1rem 0;
+        font-weight: bold;
       }
       #chat {
         border: 1px solid #ddd;
@@ -86,7 +97,9 @@
       <button id="camera" disabled>Camera on</button>
       <button id="screen" disabled>Share screen</button>
       <button id="restart-ice" disabled>Restart ICE</button>
+      <button id="end" hidden>End meeting</button>
     </p>
+    <div id="banner" hidden></div>
     <div id="tiles"></div>
     <form id="chat">
       <ul id="messages"></ul>

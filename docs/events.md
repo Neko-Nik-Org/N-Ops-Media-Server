@@ -22,11 +22,11 @@ x-nops-signature: v1=<hex HMAC-SHA256>
 
 ## Types
 
-| `type`        | `data`               | When                                                                 |
-| ------------- | -------------------- | -------------------------------------------------------------------- |
-| `peer.joined` | `{ roomId, userId }` | a user joined a room                                                 |
-| `peer.left`   | `{ roomId, userId }` | a user's connection ended (left, kicked, room closed, network lost)  |
-| `room.closed` | `{ roomId, reason }` | a room ended; `reason` is `api`, `idle`, `worker_died` or `shutdown` |
+| `type`        | `data`               | When                                                                         |
+| ------------- | -------------------- | ---------------------------------------------------------------------------- |
+| `peer.joined` | `{ roomId, userId }` | a user joined a room                                                         |
+| `peer.left`   | `{ roomId, userId }` | a user's connection ended (left, kicked, room closed, network lost)          |
+| `room.closed` | `{ roomId, reason }` | a room ended; `reason` is `api`, `host`, `idle`, `worker_died` or `shutdown` |
 
 `userId` is the `sub` claim of the join token.
 

@@ -1,6 +1,6 @@
 import type { types } from 'mediasoup'
 import { EventEmitter } from 'node:events'
-import type { Peer } from './peer.js'
+import type { Peer, PeerCloseReason } from './peer.js'
 
 export class Room extends EventEmitter<{
   activeSpeaker: [peerId: string]
@@ -34,8 +34,8 @@ export class Room extends EventEmitter<{
     if (this.peers.size === 0) this.emptySince = Date.now()
   }
 
-  close() {
-    for (const peer of this.peers.values()) peer.close()
+  close(reason: PeerCloseReason) {
+    for (const peer of this.peers.values()) peer.close(reason)
     this.router.close()
   }
 }

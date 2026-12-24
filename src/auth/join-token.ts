@@ -8,6 +8,8 @@ const claimsSchema = z.object({
   room: z.string().min(1).max(100),
   jti: z.string().min(1).max(100),
   iat: z.number(),
+  role: z.enum(['host', 'participant']).default('participant'),
+  name: z.string().trim().min(1).max(64).optional(),
 })
 
 let publicKey: CryptoKey | undefined

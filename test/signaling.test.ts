@@ -44,7 +44,7 @@ describe('signaling', () => {
   it('tells others about joins and leaves', async () => {
     const alice = await sfu.join('room-1', 'alice')
     const bob = await sfu.join('room-1', 'bob')
-    expect((await alice.waitForNotification('peerJoined')).data).toEqual({ peerId: 'bob' })
+    expect((await alice.waitForNotification('peerJoined')).data).toEqual({ peerId: 'bob', name: 'bob', role: 'participant' })
     bob.close()
     expect((await alice.waitForNotification('peerLeft')).data).toEqual({ peerId: 'bob' })
     alice.close()

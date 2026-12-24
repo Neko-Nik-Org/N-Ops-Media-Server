@@ -24,7 +24,7 @@ Code is owned by `root`; `.env` and the public key are `root:nops-media 640`.
 
 Media never goes through Caddy. Each worker owns one `WebRtcServer`, so the number of peers is limited by CPU, not by ports.
 
-If a worker crashes, only the rooms on that worker close (their clients get close code 4001 and can rejoin) and a replacement worker starts on the same port.
+If a worker crashes, only the rooms on that worker close (their clients get close code 4006 and should rejoin) and a replacement worker starts on the same port.
 
 ## Server `.env`
 
