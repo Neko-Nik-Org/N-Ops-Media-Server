@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { config } from '../config/index.js'
-import type { RoomCloseReason } from '../media/rooms.js'
+
+export type RoomCloseReason = 'api' | 'idle' | 'worker_died' | 'shutdown'
 
 export type SfuEvent =
   | { type: 'peer.joined'; data: { roomId: string; userId: string } }
