@@ -121,13 +121,7 @@ export async function startSignalingServer(): Promise<void> {
     })
     socket.on('close', () => {
       clearTimeout(joinTimer)
-      const { room, peer } = conn
-      if (!room || !peer) return
-      connections.delete(peer)
-      peer.close()
-      room.removePeer(peer)
-      notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
-      emitEvent({ type: 'peer.left', data: { roomId: room.id, userId: peer.id } })
+      conn.peer?.close()
     })
     socket.on('error', (err) => {
       console.error('Signaling socket error:', err.message)
@@ -300,7 +294,13 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   conn.room = room
   conn.peer = peer
   connections.set(peer, conn)
-  peer.once('close', () => conn.socket.close(4001, 'Removed'))
+  peer.once('close', () => {
+    connections.delete(peer)
+    room.removePeer(peer)
+    notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
+    emitEvent({ type: 'peer.left', data: { roomId: room.id, userId: peer.id } })
+    conn.socket.close(4001, 'Removed')
+  })
 
   send(conn.socket, {
     id: req.id,
