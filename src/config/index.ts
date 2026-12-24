@@ -10,8 +10,7 @@ export const config = {
   rtc: {
     listenIp: env.RTC_LISTEN_IP,
     announcedAddress: env.RTC_ANNOUNCED_ADDRESS,
-    minPort: env.RTC_MIN_PORT,
-    maxPort: env.RTC_MAX_PORT,
+    port: env.RTC_PORT,
   },
   signaling: {
     host: env.WS_HOST,

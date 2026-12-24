@@ -1,16 +1,17 @@
 import type { types } from 'mediasoup'
 import { Room } from './room.js'
+import type { WorkerData } from './workers.js'
 import { mediaCodecs } from './codecs.js'
 
 const rooms = new Map<string, Room>()
-let workers: types.Worker[] = []
+let workers: types.Worker<WorkerData>[] = []
 let nextWorker = 0
 
-export function setWorkers(list: types.Worker[]) {
+export function setWorkers(list: types.Worker<WorkerData>[]) {
   workers = list
 }
 
-function pickWorker(): types.Worker {
+function pickWorker(): types.Worker<WorkerData> {
   const worker = workers[nextWorker % workers.length]
   if (!worker) throw new Error('No workers')
   nextWorker++
@@ -26,11 +27,12 @@ export async function getOrCreateRoom(roomId: string) {
   let pending = creating.get(roomId)
 
   if (!pending) {
-    pending = pickWorker()
+    const worker = pickWorker()
+    pending = worker
       .createRouter({ mediaCodecs })
       .then(async (router) => {
         const speakerObserver = await router.createActiveSpeakerObserver({ interval: 300 })
-        const room = new Room(roomId, router, speakerObserver)
+        const room = new Room(roomId, router, speakerObserver, worker.appData.webRtcServer)
         rooms.set(roomId, room)
         return room
       })

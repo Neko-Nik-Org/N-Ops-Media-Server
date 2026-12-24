@@ -158,20 +158,7 @@ async function handleRequest(conn: Connection, req: ClientRequest) {
       const exists = [...peer.transports.values()].some((t) => t.appData.direction === req.data.direction)
       if (exists) throw new ClientError('not_allowed', `already have a ${req.data.direction} transport`)
       const transport = await room.router.createWebRtcTransport({
-        listenInfos: [
-          {
-            protocol: 'udp',
-            ip: config.rtc.listenIp,
-            announcedAddress: config.rtc.announcedAddress,
-            portRange: { min: config.rtc.minPort, max: config.rtc.maxPort },
-          },
-          {
-            protocol: 'tcp',
-            ip: config.rtc.listenIp,
-            announcedAddress: config.rtc.announcedAddress,
-            portRange: { min: config.rtc.minPort, max: config.rtc.maxPort },
-          },
-        ],
+        webRtcServer: room.webRtcServer,
         preferUdp: true,
         appData: { direction: req.data.direction },
       })
