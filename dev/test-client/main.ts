@@ -598,3 +598,8 @@ endButton.addEventListener('click', () => {
   if (!confirm('End the meeting for everyone?')) return
   request('endMeeting').catch(showError)
 })
+
+if (urlParams.get('autojoin') === '1' && tokenInput.value) {
+  history.replaceState(null, '', location.pathname)
+  joinButton.click()
+}
