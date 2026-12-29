@@ -21,6 +21,7 @@ type JoinReply = {
   roomId: string
   routerRtpCapabilities: types.RtpCapabilities
   activeSpeakerId: string | null
+  endsAt: number | null
   peers: { id: string; name: string; role: Role; producers: ProducerInfo[] }[]
 }
 type ConsumeReply = types.ConsumerOptions & { source: Source; producerPaused: boolean }
@@ -100,6 +101,7 @@ const closeReasons: Record<number, string> = {
   4003: 'Disconnected for sending too many messages.',
   4005: 'The meeting has ended.',
   4006: 'Server problem. Rejoin with a new link.',
+  4007: 'You joined this meeting from another tab or device.',
 }
 
 function endCall(message: string) {
@@ -114,6 +116,8 @@ function endCall(message: string) {
   transports.length = 0
   sendTransport = null
   recvTransport = null
+  viewer.disconnect()
+  visible.clear()
   tilesBox.replaceChildren()
   tiles.clear()
   peerInfos.clear()
@@ -156,6 +160,27 @@ type Tile = {
   controls: HTMLDivElement
 }
 const tiles = new Map<string, Tile>()
+const visible = new Set<Element>()
+
+const viewer = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (entry.isIntersecting) visible.add(entry.target)
+    else visible.delete(entry.target)
+  }
+  syncVideoConsumers()
+})
+document.addEventListener('visibilitychange', syncVideoConsumers)
+
+function syncVideoConsumers() {
+  for (const [consumerId, { consumer, element }] of consumers) {
+    if (consumer.kind !== 'video') continue
+    const wanted = !document.hidden && visible.has(element)
+    if (wanted !== consumer.paused) continue
+    if (wanted) consumer.resume()
+    else consumer.pause()
+    request(wanted ? 'resumeConsumer' : 'pauseConsumer', { consumerId }).catch(showError)
+  }
+}
 
 function tileFor(peerId: string): Tile {
   const existing = tiles.get(peerId)
@@ -173,6 +198,8 @@ function tileFor(peerId: string): Tile {
     video.hidden = true
   }
   screen.className = 'screen'
+  viewer.observe(camera)
+  viewer.observe(screen)
   const media = document.createElement('div')
   const controls = document.createElement('div')
   root.append(name, camera, screen, media, controls)
@@ -220,7 +247,14 @@ function addPeer(info: PeerInfo) {
 function removePeer(peerId: string) {
   peerInfos.delete(peerId)
   for (const [consumerId, entry] of consumers) if (entry.peerId === peerId) closeConsumer(consumerId)
-  tiles.get(peerId)?.root.remove()
+  const tile = tiles.get(peerId)
+  if (tile) {
+    for (const video of [tile.camera, tile.screen]) {
+      viewer.unobserve(video)
+      visible.delete(video)
+    }
+    tile.root.remove()
+  }
   tiles.delete(peerId)
 }
 
@@ -358,6 +392,7 @@ async function consume(info: ProducerInfo & { peerId: string }) {
   element.srcObject = new MediaStream([consumer.track])
   consumers.set(consumer.id, { consumer, peerId: info.peerId, source: params.source, element })
   await request('resumeConsumer', { consumerId: consumer.id })
+  syncVideoConsumers()
   if (params.source === 'mic') onProducerPaused(info.peerId, 'mic', params.producerPaused)
 }
 
@@ -414,7 +449,7 @@ async function startMic() {
   })
   const track = stream.getAudioTracks()[0]
   if (!track) throw new Error('No microphone found')
-  await produce('mic', track, { codecOptions: { opusDtx: true, opusFec: true } })
+  await produce('mic', track, { codecOptions: { opusDtx: true, opusFec: true }, zeroRtpOnPause: true })
   muteButton.disabled = false
   log(`microphone on: ${track.label}`)
 }
@@ -466,6 +501,7 @@ async function join(token: string) {
     addPeer({ peerId: peer.id, name: peer.name, role: peer.role })
     for (const producer of peer.producers) waitingProducers.push({ peerId: peer.id, ...producer })
   }
+  if (reply.endsAt) log(`meeting ends at ${new Date(reply.endsAt).toLocaleTimeString()}`)
   speaking.peerId = reply.activeSpeakerId
   if (speaking.peerId) renderName(speaking.peerId)
 

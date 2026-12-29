@@ -4,7 +4,7 @@ import type { MediaSource } from './codecs.js'
 
 export type ProducerData = { peerId: string; source: MediaSource }
 export type PeerRole = 'host' | 'participant'
-export type PeerCloseReason = 'left' | 'kicked' | 'room_closed' | 'server_error'
+export type PeerCloseReason = 'left' | 'kicked' | 'replaced' | 'room_closed' | 'server_error'
 
 export class Peer extends EventEmitter<{ close: [reason: PeerCloseReason] }> {
   readonly transports = new Map<string, types.WebRtcTransport>()

@@ -7,7 +7,6 @@ export type ErrorCode =
   | 'already_joined'
   | 'room_not_found'
   | 'room_full'
-  | 'duplicate_user'
   | 'not_found'
   | 'not_allowed'
   | 'cannot_consume'

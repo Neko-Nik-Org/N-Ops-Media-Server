@@ -13,13 +13,16 @@ import { Peer, type ProducerData } from '../media/peer.js'
 import { getRoom, removeRoom } from '../media/rooms.js'
 
 let wss: WebSocketServer | null = null
+let heartbeat: NodeJS.Timeout | null = null
 const connections = new Map<Peer, Connection>()
+const sockets = new WeakMap<WebSocket, Connection>()
 type Connection = {
   socket: WebSocket
   room: Room | null
   peer: Peer | null
   queue: Promise<void>
   pending: number
+  alive: boolean
   messages: RateLimiter
   chat: RateLimiter
 }
@@ -52,6 +55,20 @@ export async function startSignalingServer(): Promise<void> {
   })
   wss = server
 
+  heartbeat = setInterval(() => {
+    for (const socket of server.clients) {
+      const conn = sockets.get(socket)
+      if (!conn) continue
+      if (!conn.alive) {
+        socket.terminate()
+        continue
+      }
+      conn.alive = false
+      socket.ping()
+    }
+  }, config.limits.heartbeatIntervalMs)
+  heartbeat.unref()
+
   server.on('connection', (socket) => {
     const conn: Connection = {
       socket,
@@ -59,14 +76,20 @@ export async function startSignalingServer(): Promise<void> {
       peer: null,
       queue: Promise.resolve(),
       pending: 0,
+      alive: true,
       messages: new RateLimiter(config.limits.messagesPerSecond, config.limits.messageBurst),
       chat: new RateLimiter(config.limits.chatMessagesPerSecond, config.limits.chatBurst),
     }
+    sockets.set(socket, conn)
+    socket.on('pong', () => {
+      conn.alive = true
+    })
     const joinTimer = setTimeout(() => {
       if (!conn.peer) socket.close(4002, 'Join timeout')
     }, config.limits.joinTimeoutMs)
 
     socket.on('message', (data) => {
+      conn.alive = true
       if (!conn.messages.take() || conn.pending >= MAX_PENDING_REQUESTS) {
         socket.close(4003, 'Rate limit')
         return
@@ -128,6 +151,8 @@ export async function closeSignalingServer(): Promise<void> {
   if (!wss) return
   const server = wss
   wss = null
+  if (heartbeat) clearInterval(heartbeat)
+  heartbeat = null
 
   for (const client of server.clients) {
     client.close(1001, 'server shutting down')
@@ -373,8 +398,9 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
   if (conn.socket.readyState !== WebSocket.OPEN) return
   const room = getRoom(roomId)
   if (!room) throw new ClientError('room_not_found')
-  if (room.peers.has(userId)) throw new ClientError('duplicate_user')
-  if (room.peers.size >= config.limits.maxPeersPerRoom) throw new ClientError('room_full')
+  const previous = room.peers.get(userId)
+  if (!previous && room.peers.size >= room.maxPeers) throw new ClientError('room_full')
+  previous?.close('replaced')
 
   const peer = new Peer(userId, role, name ?? userId)
   room.addPeer(peer)
@@ -388,6 +414,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
     notifyOthers(room, peer, { method: 'peerLeft', data: { peerId: peer.id } })
     emitEvent({ type: 'peer.left', data: { roomId: room.id, userId: peer.id } })
     if (reason === 'kicked') conn.socket.close(4001, 'Removed')
+    if (reason === 'replaced') conn.socket.close(4007, 'Joined from another session')
     if (reason === 'room_closed') conn.socket.close(4005, 'Meeting ended')
     if (reason === 'server_error') conn.socket.close(4006, 'Server error, rejoin')
   })
@@ -402,6 +429,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
       roomId: room.id,
       routerRtpCapabilities: room.router.rtpCapabilities,
       activeSpeakerId: room.activeSpeakerId,
+      endsAt: room.endsAt,
       peers: [...room.peers.values()]
         .filter((other) => other !== peer)
         .map((other) => ({

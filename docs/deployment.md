@@ -26,6 +26,15 @@ Media never goes through Caddy. Each worker owns one `WebRtcServer`, so the numb
 
 If a worker crashes, only the rooms on that worker close (their clients get close code 4006 and should rejoin) and a replacement worker starts on the same port.
 
+## Limits
+
+| Variable                  | Default | Meaning                                                                                                                |
+| ------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `MAX_ROOMS`               | 100     | open rooms per server; `POST /internal/rooms` returns 503 above it                                                     |
+| `MAX_PEERS_PER_ROOM`      | 20      | ceiling for every room; the Main API can ask for less with `maxPeers`                                                  |
+| `MAX_MEETING_DURATION_MS` | 0       | 0 = no limit; otherwise rooms close after this long (`time_limit`). The Main API can ask for less with `maxDurationMs` |
+| `HEARTBEAT_INTERVAL_MS`   | 10000   | the server pings every client; a client that misses one full interval is dropped                                       |
+
 ## Server `.env`
 
 ```

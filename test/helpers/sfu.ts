@@ -74,9 +74,9 @@ export class TestClient {
     this.closed = new Promise((resolve) => socket.on('close', (code) => resolve(code)))
   }
 
-  static connect(url: string): Promise<TestClient> {
+  static connect(url: string, autoPong = true): Promise<TestClient> {
     return new Promise((resolve, reject) => {
-      const socket = new WebSocket(url)
+      const socket = new WebSocket(url, { autoPong })
       socket.once('open', () => resolve(new TestClient(socket)))
       socket.once('error', reject)
     })
@@ -208,8 +208,8 @@ async function startSfuOnce(extraEnv: Record<string, string>) {
         .sign(options.key ?? privateKey)
     },
 
-    connect() {
-      return TestClient.connect(`ws://127.0.0.1:${wsPort}`)
+    connect(autoPong = true) {
+      return TestClient.connect(`ws://127.0.0.1:${wsPort}`, autoPong)
     },
 
     async join(roomId: string, userId: string, options: TokenOptions = {}) {

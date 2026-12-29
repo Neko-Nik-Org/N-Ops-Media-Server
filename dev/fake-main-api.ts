@@ -25,7 +25,7 @@ function iceServersFor(userId: string, ttlSeconds = 600) {
 
 const usage = `usage: npm run fake-api -- <command>
   list                          list rooms and peers
-  create <roomId>               create a room
+  create <roomId> [maxPeers] [minutes]   create a room, optionally with its own user and time limit
   close <roomId>                close a room, everyone is removed
   kick <roomId> <peerId>        remove one peer
   keygen                        create the dev Ed25519 key pair in ${keyDir}/
@@ -128,7 +128,11 @@ if (!secret) {
 
 const routes: Record<string, () => [string, string, unknown?] | undefined> = {
   list: () => ['GET', '/internal/rooms'],
-  create: () => (roomId ? ['POST', '/internal/rooms', { roomId }] : undefined),
+  create: () => {
+    if (!roomId) return undefined
+    const [maxPeers, minutes] = [peerId, ttl].map((value) => (value ? Number(value) : undefined))
+    return ['POST', '/internal/rooms', { roomId, maxPeers, maxDurationMs: minutes && minutes * 60_000 }]
+  },
   close: () => (roomId ? ['DELETE', `/internal/rooms/${encodeURIComponent(roomId)}`] : undefined),
   kick: () =>
     roomId && peerId

@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import Fastify from 'fastify'
 import { config } from '../config/index.js'
-import { getOrCreateRoom, getRoom, listRooms, removeRoom } from '../media/rooms.js'
+import { getOrCreateRoom, getRoom, listRooms, removeRoom, TooManyRoomsError } from '../media/rooms.js'
 import { createRoomSchema, peerParamsSchema, roomParamsSchema } from './schemas.js'
 
 export async function startInternalServer() {
@@ -21,15 +21,38 @@ export async function startInternalServer() {
   })
 
   app.get('/internal/rooms', async () => ({
-    rooms: listRooms().map((room) => ({ id: room.id, peers: [...room.peers.keys()] })),
+    rooms: listRooms().map((room) => ({
+      id: room.id,
+      peers: [...room.peers.keys()],
+      maxPeers: room.maxPeers,
+      endsAt: room.endsAt,
+    })),
   }))
 
   app.post('/internal/rooms', async (request, reply) => {
     const parsed = createRoomSchema.safeParse(request.body)
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid body' })
 
-    const room = await getOrCreateRoom(parsed.data.roomId)
-    return { id: room.id }
+    const { roomId, maxPeers = config.limits.maxPeersPerRoom, maxDurationMs } = parsed.data
+    const serverMaxDuration = config.limits.maxMeetingDurationMs
+    if (maxPeers > config.limits.maxPeersPerRoom) {
+      return reply.code(400).send({ error: `maxPeers is above the server limit of ${config.limits.maxPeersPerRoom}` })
+    }
+    if (maxDurationMs !== undefined && serverMaxDuration > 0 && maxDurationMs > serverMaxDuration) {
+      return reply.code(400).send({ error: `maxDurationMs is above the server limit of ${serverMaxDuration}` })
+    }
+
+    try {
+      const room = await getOrCreateRoom(
+        roomId,
+        { maxPeers, maxDurationMs: maxDurationMs ?? serverMaxDuration },
+        config.limits.maxRooms,
+      )
+      return { id: room.id, maxPeers: room.maxPeers, endsAt: room.endsAt }
+    } catch (err) {
+      if (err instanceof TooManyRoomsError) return reply.code(503).send({ error: 'Too many rooms' })
+      throw err
+    }
   })
 
   app.delete('/internal/rooms/:roomId', async (request, reply) => {

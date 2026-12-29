@@ -13,6 +13,8 @@ export class Room extends EventEmitter<{
     readonly router: types.Router,
     readonly speakerObserver: types.ActiveSpeakerObserver,
     readonly webRtcServer: types.WebRtcServer,
+    readonly maxPeers: number,
+    readonly endsAt: number | null,
   ) {
     super()
     speakerObserver.on('dominantspeaker', ({ producer }) => {
