@@ -54,7 +54,7 @@ export function removeRoom(room: Room, reason: RoomCloseReason) {
   if (rooms.get(room.id) !== room) return
   rooms.delete(room.id)
   clearTimeout(endTimers.get(room))
-  room.close(reason === 'worker_died' ? 'server_error' : 'room_closed')
+  room.close(reason === 'worker_died' ? 'server_error' : reason === 'shutdown' ? 'shutdown' : 'room_closed')
   roomEvents.emit('closed', room, reason)
 }
 

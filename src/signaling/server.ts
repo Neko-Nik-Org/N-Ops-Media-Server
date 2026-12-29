@@ -417,6 +417,7 @@ async function join(conn: Connection, req: Extract<ClientRequest, { method: 'joi
     if (reason === 'replaced') conn.socket.close(4007, 'Joined from another session')
     if (reason === 'room_closed') conn.socket.close(4005, 'Meeting ended')
     if (reason === 'server_error') conn.socket.close(4006, 'Server error, rejoin')
+    if (reason === 'shutdown') conn.socket.close(1001, 'server shutting down')
   })
 
   send(conn.socket, {
