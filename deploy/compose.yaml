@@ -1,0 +1,35 @@
+name: nops
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  sfu:
+    image: nops-media-server:${TAG:-latest}
+    build:
+      context: ${BUILD_CONTEXT:-..}
+    network_mode: host
+    init: true
+    env_file: sfu.env
+    environment:
+      JOIN_TOKEN_PUBLIC_KEY_PATH: /run/keys/join-token.public.pem
+    volumes:
+      - ./keys/join-token.public.pem:/run/keys/join-token.public.pem:ro
+    restart: unless-stopped
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4480/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    logging: *logging

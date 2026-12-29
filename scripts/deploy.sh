@@ -2,43 +2,43 @@
 set -euo pipefail
 
 host="${DEPLOY_HOST:?set DEPLOY_HOST, e.g. DEPLOY_HOST=root@sfu.example.com}"
-app_dir="${DEPLOY_DIR:-/opt/nops-media-server}"
-service="${DEPLOY_SERVICE:-nops-media-server}"
-client_base="${DEPLOY_CLIENT_BASE:-/test/}"
+app_dir="${DEPLOY_DIR:-/opt/nops}"
+read -r -a extra <<<"${DEPLOY_EXTRA:-}"
 
 cd "$(dirname "$0")/.."
 build_dir="$(mktemp -d)"
 trap 'rm -rf "$build_dir"' EXIT
+tag="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . || echo -dirty)"
 
 echo "==> checks"
 npm run -s typecheck
 npm run -s format:check
 
-echo "==> build"
-rm -rf dist
-npm run -s build
-npx vite build dev/test-client --base "$client_base" --outDir "$build_dir/test-client" --emptyOutDir --logLevel warn
-cp -r dist package.json package-lock.json "$build_dir/"
+echo "==> build test page"
+npx vite build dev/test-client --base / --outDir "$build_dir/web" --emptyOutDir --logLevel warn
 
-echo "==> upload to $host:$app_dir"
-tar cz -C "$build_dir" dist test-client package.json package-lock.json |
+echo "==> upload $tag to $host:$app_dir"
+tar cz Dockerfile .dockerignore package.json package-lock.json tsconfig.json src deploy "${extra[@]}" \
+  -C "$build_dir" web |
   ssh "$host" "set -e; rm -rf '$app_dir/.incoming'; mkdir -p '$app_dir/.incoming'; tar xz -C '$app_dir/.incoming'"
 
-echo "==> install and restart"
+echo "==> build images and restart"
 ssh "$host" "set -e
 cd '$app_dir'
-cp .incoming/package.json .incoming/package-lock.json .
-npm ci --omit=dev --no-audit --no-fund --loglevel=error
-rm -rf dist test-client
-mv .incoming/dist .incoming/test-client .
-rm -rf .incoming
-chown -R root:root dist test-client node_modules package.json package-lock.json
-systemctl restart '$service'
-sleep 3
-systemctl is-active --quiet '$service' || { journalctl -u '$service' -n 30 --no-pager; exit 1; }
-port=\$(grep -E '^INTERNAL_PORT=' .env | cut -d= -f2)
-curl -fsS \"http://127.0.0.1:\${port:-4480}/health\" >/dev/null
-echo 'healthy'
-journalctl -u '$service' -n 3 --no-pager -o cat"
+rm -rf app web
+mv .incoming/web web
+mv .incoming app
+cp app/deploy/compose*.yaml .
+export TAG='$tag'
+docker compose build --quiet
+docker compose up -d --remove-orphans
+for i in \$(seq 1 30); do
+  state=\$(docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q sfu))
+  [ \"\$state\" = healthy ] && break
+  sleep 2
+done
+[ \"\$state\" = healthy ] || { docker compose logs --tail 40 sfu; exit 1; }
+docker compose ps --format '{{.Service}}: {{.Status}} ({{.Image}})'
+docker image prune -f --filter 'until=168h' >/dev/null"
 
-echo "==> done"
+echo "==> done ($tag)"

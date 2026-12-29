@@ -1,0 +1,14 @@
+node_modules
+dist
+coverage
+.git
+.env
+.env.*
+*.pem
+*.key
+dev/keys
+dev/test-client
+test
+temp
+CLAUDE.md
+.claude
