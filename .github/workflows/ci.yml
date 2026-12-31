@@ -2,7 +2,7 @@ name: CI/CD
 
 # One pipeline, one image build:
 #   pull requests     -> verify, build the image and smoke-test it (no secrets used)
-#   push to main/tags -> the same, then push that image to Docker Hub and deploy it
+#   push to main/tags -> the same, then push that image to Docker Hub (deploying is done by hand)
 on:
   pull_request:
   push:
@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # superseded PR runs are cancelled; runs on main/tags queue so a deploy is never cut off halfway
+  # superseded PR runs are cancelled; runs on main/tags queue so a push is never cut off halfway
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -105,35 +105,3 @@ jobs:
           tags: |
             neko7nik/n-ops-media-server:latest
             neko7nik/n-ops-media-server:${{ github.ref_name }}
-
-  deploy:
-    needs: docker
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Configure SSH
-        uses: webfactory/ssh-agent@v0.5.3
-        with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
-
-      - name: Deploy to Server
-        env:
-          SERVER_IP: ${{ secrets.SERVER_IP }}
-        run: |
-          ssh -o StrictHostKeyChecking=no root@$SERVER_IP << 'EOF'
-            set -e
-            cd /opt/nops
-            # Settings and the join token public key live only on the server, never in the image.
-            test -f sfu.env || { echo "Missing /opt/nops/sfu.env"; exit 1; }
-            test -f keys/join-token.public.pem || { echo "Missing /opt/nops/keys/join-token.public.pem"; exit 1; }
-            unset TAG
-            docker compose pull sfu
-            docker compose up -d --no-build sfu
-            for i in $(seq 1 30); do
-              state=$(docker inspect -f '{{.State.Health.Status}}' $(docker compose ps -q sfu))
-              [ "$state" = healthy ] && break
-              sleep 2
-            done
-            [ "$state" = healthy ] || { docker compose logs --tail 40 sfu; exit 1; }
-            docker compose ps
-          EOF

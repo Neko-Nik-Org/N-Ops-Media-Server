@@ -18,7 +18,7 @@ echo "==> build test page"
 npx vite build dev/test-client --base / --outDir "$build_dir/web" --emptyOutDir --logLevel warn
 
 echo "==> upload $tag to $host:$app_dir"
-tar cz Dockerfile .dockerignore package.json package-lock.json tsconfig.json src deploy "${extra[@]}" \
+tar cz Dockerfile .dockerignore docker-compose.yaml package.json package-lock.json tsconfig.json src "${extra[@]}" \
   -C "$build_dir" web |
   ssh "$host" "set -e; rm -rf '$app_dir/.incoming'; mkdir -p '$app_dir/.incoming'; tar xz -C '$app_dir/.incoming'"
 
@@ -28,7 +28,8 @@ cd '$app_dir'
 rm -rf app web
 mv .incoming/web web
 mv .incoming app
-cp app/deploy/compose*.yaml .
+cp app/docker-compose.yaml compose.yaml
+if [ -d app/deploy ]; then cp app/deploy/compose*.yaml .; fi
 export TAG='$tag'
 docker compose build --quiet
 docker compose up -d --remove-orphans

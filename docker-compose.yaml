@@ -10,7 +10,7 @@ services:
   sfu:
     image: neko7nik/n-ops-media-server:${TAG:-latest}
     build:
-      context: ${BUILD_CONTEXT:-..}
+      context: ${BUILD_CONTEXT:-.}
     network_mode: host
     init: true
     env_file: sfu.env

@@ -16,7 +16,7 @@ wherever it runs; it reaches the SFU's internal API and receives its webhook eve
 
 | Path                                   | What                                                            |
 | -------------------------------------- | --------------------------------------------------------------- |
-| `/opt/nops/compose.yaml`               | copy of `deploy/compose.yaml`                                   |
+| `/opt/nops/compose.yaml`               | copy of `docker-compose.yaml`                                   |
 | `/opt/nops/.env`                       | `BUILD_CONTEXT=./app` (where compose finds the uploaded source) |
 | `/opt/nops/sfu.env`                    | SFU settings and secrets, `600 root`                            |
 | `/opt/nops/keys/join-token.public.pem` | the Main API's public key, mounted read-only                    |
@@ -82,20 +82,17 @@ MAIN_API_WEBHOOK_SECRET=<openssl rand -hex 32>
 
 ## Deploying an update
 
-### From CI (normal path)
+### Images from CI
 
 `.github/workflows/ci.yml` runs on every pull request and push:
 
-| Event             | What runs                                                                                    |
-| ----------------- | -------------------------------------------------------------------------------------------- |
-| pull request      | format, lint, typecheck, tests, build, Docker image build + smoke test (no secrets)          |
-| push to main, tag | the same, then push `neko7nik/n-ops-media-server:latest` and `:<branch or tag>`, then deploy |
+| Event             | What runs                                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------- |
+| pull request      | format, lint, typecheck, tests, build, Docker image build + smoke test (no secrets)           |
+| push to main, tag | the same, then push `neko7nik/n-ops-media-server:latest` and `:<branch or tag>` to Docker Hub |
 
-The deploy step SSHes to the server and, from `/opt/nops`, runs `docker compose pull sfu` and
-`docker compose up -d --no-build sfu`, then waits until the container is healthy. The server needs only the compose
-file, `sfu.env` and the public key; no source code.
-
-Repository secrets: `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `SSH_PRIVATE_KEY`, `SERVER_IP`.
+CI does not deploy. On the server, from `/opt/nops`: `docker compose pull sfu && docker compose up -d --no-build sfu`.
+Repository secrets: `DOCKER_USERNAME`, `DOCKER_PASSWORD`.
 
 ### By hand (uncommitted work, test server)
 
@@ -103,7 +100,7 @@ Repository secrets: `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `SSH_PRIVATE_KEY`, `SE
 DEPLOY_HOST=root@<host> scripts/deploy.sh        # or: npm run deploy:test
 ```
 
-It type-checks, builds the test page, uploads the source and `deploy/`, builds the image on the server, restarts it and
+It type-checks, builds the test page, uploads the source and `docker-compose.yaml`, builds the image on the server, restarts it and
 waits until the SFU is healthy. Images are tagged with the git commit. `DEPLOY_EXTRA` (space separated paths) uploads
 extra files, and `COMPOSE_FILE` in the server's `.env` can add more compose files.
 
