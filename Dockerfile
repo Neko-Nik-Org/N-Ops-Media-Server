@@ -1,4 +1,8 @@
 FROM node:22-slim AS build
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 python3-pip build-essential \
+  && rm -rf /var/lib/apt/lists/*
+ENV MEDIASOUP_SKIP_WORKER_PREBUILT_DOWNLOAD=true PIP_BREAK_SYSTEM_PACKAGES=1
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
