@@ -1,0 +1,139 @@
+name: CI/CD
+
+# One pipeline, one image build:
+#   pull requests     -> verify, build the image and smoke-test it (no secrets used)
+#   push to main/tags -> the same, then push that image to Docker Hub and deploy it
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # superseded PR runs are cancelled; runs on main/tags queue so a deploy is never cut off halfway
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+
+  docker:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # The only real build. Its layers go to the GitHub Actions cache so the push step below
+      # reuses them instead of building again.
+      - name: Build image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: n-ops-media-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # the container must start its workers, load the join token key and report healthy
+      - name: Smoke test
+        run: |
+          mkdir -p smoke
+          openssl genpkey -algorithm ed25519 -out smoke/private.pem
+          openssl pkey -in smoke/private.pem -pubout -out smoke/public.pem
+          chmod 644 smoke/public.pem
+          docker run -d --name sfu --network host \
+            -e NUM_WORKERS=1 \
+            -e RTC_LISTEN_IP=127.0.0.1 \
+            -e INTERNAL_API_SECRET=ci-smoke-test-secret-0123456789abcdef \
+            -e JOIN_TOKEN_PUBLIC_KEY_PATH=/run/keys/public.pem \
+            -v "$PWD/smoke/public.pem:/run/keys/public.pem:ro" \
+            n-ops-media-server:ci
+          for i in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' sfu)" = healthy ] && break
+            sleep 2
+          done
+          [ "$(docker inspect -f '{{.State.Health.Status}}' sfu)" = healthy ]
+          curl -fs http://127.0.0.1:4480/health
+          # a container without config must refuse to start
+          if docker run --rm n-ops-media-server:ci; then echo "started without config" && exit 1; fi
+
+      - name: Container logs
+        if: always()
+        run: docker logs sfu || true
+
+      # Push-only from here: these steps use registry secrets, so they never run for pull requests.
+      - name: Login to Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # Every layer comes from the cache filled above, so this only exports the tested image
+      # (plus its SBOM and provenance, which a `load` build can't carry).
+      - name: Push image
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          sbom: true
+          provenance: true
+          cache-from: type=gha
+          tags: |
+            neko7nik/n-ops-media-server:latest
+            neko7nik/n-ops-media-server:${{ github.ref_name }}
+
+  deploy:
+    needs: docker
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.5.3
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Deploy to Server
+        env:
+          SERVER_IP: ${{ secrets.SERVER_IP }}
+        run: |
+          ssh -o StrictHostKeyChecking=no root@$SERVER_IP << 'EOF'
+            set -e
+            cd /opt/nops
+            # Settings and the join token public key live only on the server, never in the image.
+            test -f sfu.env || { echo "Missing /opt/nops/sfu.env"; exit 1; }
+            test -f keys/join-token.public.pem || { echo "Missing /opt/nops/keys/join-token.public.pem"; exit 1; }
+            unset TAG
+            docker compose pull sfu
+            docker compose up -d --no-build sfu
+            for i in $(seq 1 30); do
+              state=$(docker inspect -f '{{.State.Health.Status}}' $(docker compose ps -q sfu))
+              [ "$state" = healthy ] && break
+              sleep 2
+            done
+            [ "$state" = healthy ] || { docker compose logs --tail 40 sfu; exit 1; }
+            docker compose ps
+          EOF

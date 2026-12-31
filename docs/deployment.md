@@ -82,6 +82,23 @@ MAIN_API_WEBHOOK_SECRET=<openssl rand -hex 32>
 
 ## Deploying an update
 
+### From CI (normal path)
+
+`.github/workflows/ci.yml` runs on every pull request and push:
+
+| Event             | What runs                                                                                    |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| pull request      | format, lint, typecheck, tests, build, Docker image build + smoke test (no secrets)          |
+| push to main, tag | the same, then push `neko7nik/n-ops-media-server:latest` and `:<branch or tag>`, then deploy |
+
+The deploy step SSHes to the server and, from `/opt/nops`, runs `docker compose pull sfu` and
+`docker compose up -d --no-build sfu`, then waits until the container is healthy. The server needs only the compose
+file, `sfu.env` and the public key; no source code.
+
+Repository secrets: `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `SSH_PRIVATE_KEY`, `SERVER_IP`.
+
+### By hand (uncommitted work, test server)
+
 ```
 DEPLOY_HOST=root@<host> scripts/deploy.sh        # or: npm run deploy:test
 ```
@@ -94,8 +111,6 @@ Useful on the server, from `/opt/nops`: `docker compose ps`, `docker compose log
 
 ## Open items for production
 
-- **Images from CI.** Build and push images to a registry (GHCR) from GitHub Actions and pull them on the server instead
-  of building there.
 - **TURN on 443.** Networks that allow only TCP 443 need `turns:` on port 443. Caddy already uses 443 on the test server,
   so coturn needs a second IP or its own host.
 - **Rotate the TURN shared secret** before real users, and update `TURN_SHARED_SECRET` wherever tokens are issued.
